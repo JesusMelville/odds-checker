@@ -1,0 +1,62 @@
+services:
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: odds-backend
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./backend/data:/app/data
+    environment:
+      - PORT=3000
+    networks:
+      - odds-network
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: odds-frontend
+    restart: unless-stopped
+    ports:
+      - "4200:80"
+    depends_on:
+      - backend
+    networks:
+      - odds-network
+
+  scraper:
+    build:
+      context: ./scraper
+      dockerfile: Dockerfile
+    container_name: odds-scraper
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      - CICLO_INTERVAL=${CICLO_INTERVAL:-2700}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - PROXY_ENABLED=${PROXY_ENABLED:-false}
+      - BACKEND_URL=http://backend:3000
+      - RUSH_USER=${RUSH_USER}
+      - RUSH_PASS=${RUSH_PASS}
+      - APUESTATOTAL_USER=${APUESTATOTAL_USER:-jesus-260491@hotmail.com}
+      - APUESTATOTAL_PASS=${APUESTATOTAL_PASS:-Apolo2605}
+    volumes:
+      - ./scraper/logs:/app/logs
+      - ./scraper/scrapers:/app/scrapers
+      - ./scraper/production.py:/app/production.py
+      - ./scraper/utils:/app/utils
+      - ./scraper/core:/app/core
+      - ./scraper/config:/app/config
+      - ./scraper/tmp:/app/tmp
+      - ./scraper/.env.production:/app/.env.production
+    networks:
+      - odds-network
+
+networks:
+  odds-network:
+    driver: bridge

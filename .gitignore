@@ -1,0 +1,27 @@
+.env
+.env.*
+!env.template
+node_modules/
+__pycache__/
+*.pyc
+.DS_Store
+
+# Scraper
+scraper/tmp_*
+scraper/logs/
+scraper/*.log
+
+# Backend data
+backend/data/
+backend/data_new/
+
+# IDE
+.vscode/
+.idea/
+
+# Temp / debug scripts
+tmp/
+check_*.py
+check_*.js
+login_at.py
+package-lock.json

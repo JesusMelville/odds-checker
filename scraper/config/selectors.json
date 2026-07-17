@@ -1,0 +1,18 @@
+{
+  "Betano": {
+    "lista_eventos": "a[href*='/event/'], a[data-qa='event-link'], [class*='event-card'], [class*='EventRow'], [class*='coupon-row'], [class*='event']",
+    "mercado_container": "div[data-marketid], [class*='market'], [class*='MarketGroup'], [class*='market-group'], section[class*='market']",
+    "titulo_mercado": "[data-qa^='market-type-id'] .tw-self-center, [class*='market-name'], [class*='title'], h3, h4",
+    "boton_cuota": "div[data-qa='event-selection'][role='button'], button[class*='selection'], [class*='Selection'], [class*='btn-odds'], [class*='odd-button']",
+    "nombre_seleccion": ".s-name, [class*='selection-name'], [class*='participant'], [class*='team-name'], span[class*='name']",
+    "valor_cuota": ".tw-font-bold, [class*='odds'], [class*='price'], [class*='odd'], strong"
+  },
+  "ApuestaTotal": {
+    "lista_eventos": ".eventpage_fe_EventItem_wrapper, a[href*='/event/'], button[class*='eventName'], [class*='event-row']",
+    "mercado_container": "div[class*='Markets_expanded'], .market-item, div[class*='marketItemGroup'], [class*='Market'], [class*='market']",
+    "titulo_mercado": "h3[class*='marketName'], [class*='market-title'], [class*='market-name']",
+    "boton_cuota": "button[class*='Selection_line'], button[class*='selection'], div[class*='Selection'], [class*='btn-odds']",
+    "nombre_seleccion": "span[class*='_meaning'], [class*='_name'], [class*='selection-name'], [class*='team-name']",
+    "valor_cuota": "span[class*='_price'], [class*='_odds'], [class*='price'], [class*='odd']"
+  }
+}
