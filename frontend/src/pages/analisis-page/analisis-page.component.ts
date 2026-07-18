@@ -313,16 +313,28 @@ interface CombinadaBet {
               <div class="flex items-center justify-between">
                 <div>
                   <p class="text-white text-xl font-black">{{ bestValueBet.text }}</p>
-                  <p class="text-slate-400 text-sm mt-1">Probabilidad: {{ bestValueBet.prob }}% | Mejor cuota: {{ bestValueBet.bestOdds![0].cuota }} ({{ bestValueBet.bestOdds![0].casa }})</p>
+                  <p class="text-slate-400 text-sm mt-1">
+                    Probabilidad: {{ bestValueBet.prob }}%
+                    <ng-container *ngIf="bestValueBet.bestOdds && bestValueBet.bestOdds.length > 0">
+                      | Mejor cuota: {{ bestValueBet.bestOdds[0].cuota }} ({{ bestValueBet.bestOdds[0].casa }})
+                    </ng-container>
+                    <span *ngIf="!bestValueBet.bestOdds || bestValueBet.bestOdds.length === 0" class="text-slate-600">
+                      | Sin cuotas disponibles
+                    </span>
+                  </p>
                 </div>
-                <div class="text-right">
+                <div class="text-right" *ngIf="bestValueBet.ev != null">
                   <span class="text-3xl font-black"
-                        [class.text-emerald-400]="bestValueBet.ev! > 0.15"
-                        [class.text-amber-400]="bestValueBet.ev! > 0.05 && bestValueBet.ev! <= 0.15"
-                        [class.text-rose-400]="bestValueBet.ev! <= 0.05">
-                    {{ (bestValueBet.ev! * 100).toFixed(1) }}%
+                        [class.text-emerald-400]="bestValueBet.ev > 0.15"
+                        [class.text-amber-400]="bestValueBet.ev > 0.05 && bestValueBet.ev <= 0.15"
+                        [class.text-rose-400]="bestValueBet.ev <= 0.05">
+                    {{ bestValueBet.ev > 0 ? '+' : '' }}{{ (bestValueBet.ev * 100).toFixed(1) }}%
                   </span>
                   <p class="text-[10px] text-slate-500 uppercase">Expected Value</p>
+                </div>
+                <div class="text-right" *ngIf="bestValueBet.ev == null">
+                  <span class="text-3xl font-black text-slate-600">N/A</span>
+                  <p class="text-[10px] text-slate-500 uppercase">Sin cuota</p>
                 </div>
               </div>
             </div>
@@ -350,14 +362,15 @@ interface CombinadaBet {
               <div *ngIf="combinadaFiltrada.length > 0" class="space-y-3">
                 <div *ngFor="let bet of combinadaFiltrada" 
                      class="bg-slate-800/50 border rounded-xl px-4 py-3"
-                     [class.border-emerald-500]="bet.ev! > 0.15"
-                     [class.border-amber-500]="bet.ev! > 0.05 && bet.ev! <= 0.15"
-                     [class.border-slate-700]="bet.ev! <= 0.05">
+                     [class.border-emerald-500]="bet.ev != null && bet.ev > 0.15"
+                     [class.border-amber-500]="bet.ev != null && bet.ev > 0.05 && bet.ev <= 0.15"
+                     [class.border-slate-700]="bet.ev == null || bet.ev <= 0.05">
                   <div class="flex items-center justify-between">
                     <div class="flex items-center gap-3">
                       <!-- VALUE BET BADGE -->
-                      <span *ngIf="bet.ev! > 0.15" class="bg-emerald-500 text-white text-[10px] font-black px-2 py-0.5 rounded-full uppercase">Value Bet</span>
-                      <span *ngIf="bet.ev! > 0.05 && bet.ev! <= 0.15" class="bg-amber-500 text-white text-[10px] font-black px-2 py-0.5 rounded-full uppercase">Marginal</span>
+                      <span *ngIf="bet.ev != null && bet.ev > 0.15" class="bg-emerald-500 text-white text-[10px] font-black px-2 py-0.5 rounded-full uppercase">Value Bet</span>
+                      <span *ngIf="bet.ev != null && bet.ev > 0.05 && bet.ev <= 0.15" class="bg-amber-500 text-white text-[10px] font-black px-2 py-0.5 rounded-full uppercase">Marginal</span>
+                      <span *ngIf="bet.ev == null" class="bg-slate-600 text-white text-[10px] font-black px-2 py-0.5 rounded-full uppercase">Sin Cuota</span>
                       <span class="text-white text-sm font-bold">{{ bet.text }}</span>
                     </div>
                     <div class="flex items-center gap-4">
@@ -376,15 +389,22 @@ interface CombinadaBet {
                           <span class="text-[10px] text-slate-500">{{ odd.casa }}</span>
                         </div>
                       </div>
+                      <div *ngIf="!bet.bestOdds || bet.bestOdds.length === 0" class="text-right min-w-[100px]">
+                        <p class="text-[10px] text-slate-500 uppercase">Mejor Cuota</p>
+                        <p class="text-xs text-slate-600 italic">Sin datos</p>
+                      </div>
                       <!-- EV -->
                       <div class="text-center min-w-[60px]">
                         <p class="text-[10px] text-slate-500">EV</p>
-                        <p class="text-lg font-black"
-                           [class.text-emerald-400]="bet.ev! > 0.15"
-                           [class.text-amber-400]="bet.ev! > 0.05 && bet.ev! <= 0.15"
-                           [class.text-rose-400]="bet.ev! <= 0.05">
-                          {{ bet.ev! > 0 ? '+' : '' }}{{ (bet.ev! * 100).toFixed(1) }}%
-                        </p>
+                        <ng-container *ngIf="bet.ev != null">
+                          <p class="text-lg font-black"
+                             [class.text-emerald-400]="bet.ev > 0.15"
+                             [class.text-amber-400]="bet.ev > 0.05 && bet.ev <= 0.15"
+                             [class.text-rose-400]="bet.ev <= 0.05">
+                            {{ bet.ev > 0 ? '+' : '' }}{{ (bet.ev * 100).toFixed(1) }}%
+                          </p>
+                        </ng-container>
+                        <p *ngIf="bet.ev == null" class="text-lg font-black text-slate-600">N/A</p>
                       </div>
                     </div>
                   </div>
