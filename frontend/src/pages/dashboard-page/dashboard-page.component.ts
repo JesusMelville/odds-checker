@@ -12,7 +12,6 @@ import { BancaSectionComponent } from '../../app/components/organisms/banca-sect
 import { MercadosSectionComponent } from '../../app/components/organisms/mercados-section/mercados-section.component';
 import { HouseStatusComponent } from '../../app/components/atoms/house-status/house-status.component';
 import { OddsService } from '../../app/core/services/odds.service';
-import { PairProcessorService } from '../../app/core/services/pair-processor.service';
 import { TeamMappingService } from '../../app/core/services/team-mapping.service';
 import { ManualCalculatorService } from '../../app/core/services/manual-calculator.service';
 import { BancaService } from '../../app/core/services/banca.service';
@@ -48,12 +47,12 @@ import { environment } from '../../environments/environment';
         <div *ngIf="activeTab === 'surebets'" class="grid grid-cols-2 sm:grid-cols-4 gap-4">
           <app-stat-card label="Surebets Activos" [value]="countSurebetsActivos" colorClass="text-emerald-400"></app-stat-card>
           <app-stat-card label="ROI Promedio" [value]="roiPromedioSurebets + '%'" colorClass="text-blue-400"></app-stat-card>
-          <app-stat-card label="ROI Máximo" [value]="roiMaximoSurebets + '%'" colorClass="text-rose-500"></app-stat-card>
+          <app-stat-card label="ROI Maximo" [value]="roiMaximoSurebets + '%'" colorClass="text-rose-500"></app-stat-card>
           <app-stat-card label="Estado" value="En Vivo" colorClass="text-emerald-400"></app-stat-card>
         </div>
 
         <div *ngIf="activeTab === 'scanner'" class="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          <app-stat-card label="Partidos / Mercados" [value]="allOdds.length" colorClass="text-blue-400"></app-stat-card>
+          <app-stat-card label="Partidos / Mercados" [value]="totalOdds" colorClass="text-blue-400"></app-stat-card>
           <app-stat-card label="Casas Detectadas" [value]="countCasas" colorClass="text-emerald-400"></app-stat-card>
           <app-stat-card label="Mercados Overlap" [value]="groupedMarkets.length" colorClass="text-purple-400"></app-stat-card>
           <app-stat-card label="Ciclo Actual" [value]="'#' + currentCycleId" colorClass="text-amber-400"></app-stat-card>
@@ -61,29 +60,26 @@ import { environment } from '../../environments/environment';
       </div>
 
       <div content>
-        <!-- LOADING BAR -->
-        <div *ngIf="loadingOdds || loadingSurebets" class="mb-4">
+        <div *ngIf="processing" class="mb-4">
           <div class="bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-4 py-2 flex items-center gap-3">
             <div class="w-4 h-4 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin"></div>
-            <span class="text-emerald-400 text-sm font-bold">{{ loadingOdds ? 'Cargando odds...' : 'Cargando surebets...' }}</span>
+            <span class="text-emerald-400 text-sm font-bold">{{ loadingMessage }}</span>
           </div>
         </div>
 
-        <!-- ERROR -->
         <div *ngIf="loadingError" class="mb-4">
           <div class="bg-red-500/10 border border-red-500/30 rounded-xl px-4 py-2 flex items-center justify-between">
             <span class="text-red-400 text-sm font-bold">{{ loadingError }}</span>
-            <button (click)="loadHistory()" class="text-red-400 hover:text-white text-xs font-bold">Reintentar</button>
+            <button (click)="loadProcessed()" class="text-red-400 hover:text-white text-xs font-bold">Reintentar</button>
           </div>
         </div>
 
         <!-- OVERVIEW TAB -->
         <div *ngIf="activeTab === 'overview'" class="space-y-6">
-          <!-- STATS GRID -->
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
             <div class="bg-slate-900/50 border border-slate-700 rounded-2xl p-5">
               <p class="text-xs text-slate-500 uppercase font-bold tracking-wider mb-1">Odds Totales</p>
-              <p class="text-3xl font-black text-blue-400">{{ allOdds.length }}</p>
+              <p class="text-3xl font-black text-blue-400">{{ totalOdds }}</p>
             </div>
             <div class="bg-slate-900/50 border border-slate-700 rounded-2xl p-5">
               <p class="text-xs text-slate-500 uppercase font-bold tracking-wider mb-1">Casas Activas</p>
@@ -99,7 +95,6 @@ import { environment } from '../../environments/environment';
             </div>
           </div>
 
-          <!-- ODDS POR CASA -->
           <div class="bg-slate-900/50 border border-slate-700 rounded-2xl p-6">
             <h3 class="text-sm font-black text-slate-400 uppercase tracking-wider mb-4">Odds por Casa</h3>
             <div class="space-y-2">
@@ -113,22 +108,20 @@ import { environment } from '../../environments/environment';
             </div>
           </div>
 
-          <!-- SUREBETS TOP 5 -->
           <div class="bg-slate-900/50 border border-slate-700 rounded-2xl p-6">
             <h3 class="text-sm font-black text-slate-400 uppercase tracking-wider mb-4">Top Surebets Recientes</h3>
             <div *ngIf="topSurebets.length === 0" class="text-slate-600 text-sm text-center py-4">Sin surebets detectados</div>
             <div *ngFor="let sb of topSurebets" class="flex items-center justify-between bg-slate-800/50 rounded-lg px-4 py-3 mb-2">
               <div class="flex-1">
                 <p class="text-white text-sm font-bold">{{ sb.evento }}</p>
-                <p class="text-slate-500 text-xs">{{ sb.mercado }} | {{ sb.casa_a }} vs {{ sb.casa_b }}</p>
+                <p class="text-slate-500 text-xs">{{ sb.mercado }} | {{ sb.casaA }} vs {{ sb.casaB }}</p>
               </div>
               <div class="text-right">
-                <span class="text-emerald-400 font-black text-sm">+{{ sb.roi_porcentaje }}%</span>
+                <span class="text-emerald-400 font-black text-sm">+{{ sb.roi }}%</span>
               </div>
             </div>
           </div>
 
-          <!-- HOUSE STATUS -->
           <div class="bg-slate-900/50 border border-slate-700 rounded-2xl p-6">
             <h3 class="text-sm font-black text-slate-400 uppercase tracking-wider mb-4">Estado de Casas</h3>
             <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
@@ -140,7 +133,6 @@ import { environment } from '../../environments/environment';
           </div>
         </div>
 
-        <!-- SEARCH BAR (for Scanner/Surebets) -->
         <div *ngIf="activeTab === 'scanner' || activeTab === 'surebets'" class="mb-4">
           <input [(ngModel)]="searchQuery" placeholder="Buscar por nombre de evento..."
                  class="w-full bg-slate-800 border border-slate-600 rounded-lg px-4 py-2.5 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 transition text-sm" />
@@ -170,7 +162,7 @@ import { environment } from '../../environments/environment';
           </div>
           <button (click)="triggerCycle()" [disabled]="cargandoCiclo"
                   class="text-[10px] bg-slate-800 hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed text-slate-300 px-3 py-1.5 rounded-lg font-black uppercase tracking-widest transition-all border border-slate-700">
-            {{ cargandoCiclo ? 'Actualizando...' : '⟳ Actualizar' }}
+            {{ cargandoCiclo ? 'Actualizando...' : 'Actualizar' }}
           </button>
         </div>
 
@@ -182,13 +174,13 @@ import { environment } from '../../environments/environment';
           [pairsLiveNormal]="pairsLiveNormal"
           [preLiveCount]="pairsPreLive.length"
           [liveCount]="pairsLive.length"
-          [totalOdds]="allOdds.length"
+          [totalOdds]="totalOdds"
           [casasConOdds]="casasConOdds"
           [selectedGroup]="selectedGroup"
           [selectedPair]="selectedOdd"
-          [teamMappingsList]="teamMappingService.teamMappingsList"
+          [teamMappingsList]="[]"
           [houseColors]="houseColors"
-          (onFilterChange)="preLiveFilter = $event; aplicarFiltros()"
+          (onFilterChange)="preLiveFilter = $event"
           (onSelectPair)="onSelectOdd($event)"
           (onSelectSelection)="seleccionarGrupo($event.grupo)"
           (onCalculate)="calcularSelecciones()">
@@ -256,12 +248,10 @@ import { environment } from '../../environments/environment';
 export class DashboardPageComponent implements OnInit, OnDestroy {
   activeTab: 'overview' | 'surebets' | 'scanner' | 'banca' | 'calculadora' | 'mercados' = 'overview';
   selectedOdd: any = null;
-  allOdds: any[] = [];
-  filteredOdds: any[] = [];
   groupedMarkets: any[] = [];
   selectedGroup: any = null;
-  maxRoi = 0;
   countCasas = 0;
+  totalOdds = 0;
 
   countSurebetsActivos = 0;
   roiPromedioSurebets = 0;
@@ -277,60 +267,43 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   pairsLiveSurebets: any[] = [];
   pairsLiveNormal: any[] = [];
 
+  casasConOdds: { nombre: string; grupos: any[]; eventos: number }[] = [];
+
   preLiveFilter: 'pre_live' | 'live' | 'all' = 'pre_live';
   cargandoCiclo = false;
-
-  selectedCasaSelections: any = {};
+  processing = false;
+  loadingMessage = '';
 
   MERCEDES_REF = MERCEDES_REF;
   DETALLE_CASAS = DETALLE_CASAS;
   COLUMNAS_MERCADOS = COLUMNAS_MERCADOS;
 
   houseColors: Record<string, string> = HOUSE_COLORS;
-
-  casasConOddsCache: { nombre: string; grupos: any[]; eventos: number }[] = [];
-
   casasDisponibles = CASAS_DISPONIBLES;
 
   currentCycleId: number = 0;
   cycleHistory: any[] = [];
   showCycleSelector = false;
 
-  loadingOdds = false;
-  loadingSurebets = false;
   loadingError = '';
 
-  private oddsSubscription!: Subscription;
   private intervals: any[] = [];
 
   constructor(
     private oddsService: OddsService,
     private http: HttpClient,
-    public pairProcessor: PairProcessorService,
     public teamMappingService: TeamMappingService,
     public manualCalcService: ManualCalculatorService,
     public bancaService: BancaService
   ) {}
 
   ngOnInit() {
-    this.loadHistory();
+    this.loadProcessed();
     this.loadCycleInfo();
     this.bancaService.loadAccounts();
-    this.teamMappingService.cargarTeamMappings();
 
-    this.oddsSubscription = this.oddsService.odds$.subscribe(data => {
-      const incoming = Array.isArray(data) ? data : [data];
-      incoming.forEach(item => {
-        if (!item.evento) return;
-        if (OddsService.esEventoVirtual(item.evento)) return;
-        const display = this.teamMappingService.nombreCanonico(item.evento) || item.evento.replace(/([A-Z])/g, (m: string) => ' ' + m).trim().replace(/VS/g, ' vs ');
-        const cleanItem = { ...item, eventoDisplay: display };
-        const idx = this.allOdds.findIndex(o => o.evento === cleanItem.evento && o.casa === cleanItem.casa && o.mercado === cleanItem.mercado && o.seleccion === cleanItem.seleccion);
-        if (idx !== -1) this.allOdds[idx] = cleanItem;
-        else this.allOdds.unshift(cleanItem);
-      });
-      if (this.allOdds.length > 50000) this.allOdds = this.allOdds.slice(0, 50000);
-      this.aplicarFiltros();
+    this.oddsService.odds$.subscribe(() => {
+      this.loadProcessed();
     });
 
     this.cargarStatsSurebets();
@@ -339,87 +312,64 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
     this.intervals.push(setInterval(() => this.cargarStatsSurebets(), 10000));
     this.intervals.push(setInterval(() => this.bancaService.cargarPnl(), 30000));
     this.intervals.push(setInterval(() => this.bancaService.cargarDetallePnl(), 30000));
-    this.intervals.push(setInterval(() => this.teamMappingService.cargarTeamMappings(), 300000));
-    this.intervals.push(setInterval(() => { if (this.allOdds.length > 0) this.aplicarFiltros(); }, 30000));
+    this.intervals.push(setInterval(() => this.loadProcessed(), 30000));
   }
 
-  aplicarFiltros() {
-    const result = this.pairProcessor.processOdds(this.allOdds, (original, casa) => this.teamMappingService.observarVariante(original, casa));
-    this.groupedMarkets = result.groupedMarkets;
-    this.filteredOdds = result.filteredOdds;
-    this.pairs = result.pairs;
-    this.pairsPreLive = result.pairsPreLive;
-    this.pairsPreLiveSurebets = result.pairsPreLiveSurebets;
-    this.pairsPreLiveNormal = result.pairsPreLiveNormal;
-    this.pairsLive = result.pairsLive;
-    this.pairsLiveSurebets = result.pairsLiveSurebets;
-    this.pairsLiveNormal = result.pairsLiveNormal;
-    this.maxRoi = result.maxRoi;
-    this.countCasas = result.countCasas;
-    this.actualizarCasasConOdds();
-  }
-
-  get casasConOdds(): { nombre: string; grupos: any[]; eventos: number }[] {
-    return this.casasConOddsCache;
-  }
-
-  private actualizarCasasConOdds() {
-    const filtered = this.preLiveFilter === 'pre_live' ? this.allOdds.filter(o => o.es_pre_live !== false)
-      : this.preLiveFilter === 'live' ? this.allOdds.filter(o => o.es_pre_live === false)
-      : this.allOdds;
-    const mapa = new Map<string, any[]>();
-    for (const odd of filtered) {
-      if (!mapa.has(odd.casa)) mapa.set(odd.casa, []);
-      mapa.get(odd.casa)!.push(odd);
-    }
-    this.casasConOddsCache = Array.from(mapa.entries()).map(([nombre, odds]) => ({
-      nombre,
-      grupos: this.pairProcessor.crearGruposPorMercado(odds).slice(0, 200).map(g => ({
-        evento: g.evento,
-        mercado: g.mercado,
-        selecciones: (Object.values(g.casas).flat() as any[]).slice(0, 10)
-      })),
-      eventos: new Set(odds.map(o => o.evento)).size
-    }));
-  }
-
-  loadHistory() {
-    this.loadingOdds = true;
+  loadProcessed() {
+    this.processing = true;
+    this.loadingMessage = 'Procesando odds en backend...';
     this.loadingError = '';
-    this.http.get<any[]>(`${environment.apiUrl}/api/history?porCasa=5000`).subscribe({
+    this.http.get<any>(`${environment.apiUrl}/api/odds/processed`).subscribe({
       next: (data) => {
-        const existing = new Set(this.allOdds.map(o => o.evento+'|'+o.casa+'|'+o.mercado+'|'+o.seleccion));
-        (data || []).forEach(o => {
-          if (OddsService.esEventoVirtual(o.evento)) return;
-          const clean = this.pairProcessor.transformarOdd(o, (orig) => this.teamMappingService.nombreCanonico(orig));
-          const key = clean.evento+'|'+clean.casa+'|'+clean.mercado+'|'+clean.seleccion;
-          if (!existing.has(key)) { this.allOdds.push(clean); existing.add(key); }
-        });
-        this.aplicarFiltros();
-        this.loadingOdds = false;
+        this.totalOdds = data.totalOdds || 0;
+        this.countCasas = data.countCasas || 0;
+        this.groupedMarkets = data.groupedMarkets || [];
+        this.pairs = data.pairs || [];
+        this.pairsPreLive = data.pairsPreLive || [];
+        this.pairsPreLiveSurebets = data.pairsPreLiveSurebets || [];
+        this.pairsPreLiveNormal = data.pairsPreLiveNormal || [];
+        this.pairsLive = data.pairsLive || [];
+        this.pairsLiveSurebets = data.pairsLiveSurebets || [];
+        this.pairsLiveNormal = data.pairsLiveNormal || [];
+        this.buildCasasConOdds(data.groupedMarkets || []);
+        this.processing = false;
       },
       error: (e) => {
-        this.loadingError = 'Error cargando datos del servidor';
-        this.loadingOdds = false;
+        this.loadingError = 'Error procesando odds: ' + (e.message || 'desconocido');
+        this.processing = false;
       }
     });
+  }
+
+  private buildCasasConOdds(groupedMarkets: any[]) {
+    const mapa = new Map<string, { nombre: string; grupos: any[]; eventos: number }>();
+    for (const g of groupedMarkets) {
+      for (const [casa, selecciones] of Object.entries(g.casas || {})) {
+        if (!mapa.has(casa)) mapa.set(casa, { nombre: casa, grupos: [], eventos: 0 });
+        const entry = mapa.get(casa)!;
+        entry.grupos.push({
+          evento: g.evento, mercado: g.mercado,
+          selecciones: (selecciones as any[]).slice(0, 10)
+        });
+        entry.eventos++;
+      }
+    }
+    this.casasConOdds = Array.from(mapa.values()).map(c => ({
+      ...c, grupos: c.grupos.slice(0, 200)
+    }));
   }
 
   triggerCycle() {
     this.cargandoCiclo = true;
     this.http.post(`${environment.apiUrl}/api/admin/trigger-cycle`, {}).subscribe({ next: () => {}, error: () => {} });
     let polls = 0;
-    const poll = setInterval(() => { this.loadHistory(); this.loadCycleInfo(); this.cargarStatsSurebets(); polls++; if (polls > 18) { clearInterval(poll); this.cargandoCiclo = false; } }, 10000);
+    const poll = setInterval(() => { this.loadProcessed(); this.loadCycleInfo(); this.cargarStatsSurebets(); polls++; if (polls > 18) { clearInterval(poll); this.cargandoCiclo = false; } }, 10000);
     setTimeout(() => { clearInterval(poll); this.cargandoCiclo = false; }, 180000);
   }
 
   loadCycleInfo() {
     this.http.get<any>(`${environment.apiUrl}/api/cycle/current`).subscribe({
-      next: (data) => {
-        if (data) {
-          this.currentCycleId = data.id || 0;
-        }
-      },
+      next: (data) => { if (data) this.currentCycleId = data.id || 0; },
       error: () => {}
     });
   }
@@ -437,19 +387,25 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   selectCycle(cycleId: number) {
     this.showCycleSelector = false;
     this.currentCycleId = cycleId;
-    this.allOdds = [];
-    this.http.get<any[]>(`${environment.apiUrl}/api/history?porCasa=5000&cycle_id=${cycleId}`).subscribe(data => {
-      (data || []).forEach(o => {
-        if (OddsService.esEventoVirtual(o.evento)) return;
-        const clean = this.pairProcessor.transformarOdd(o, (orig) => this.teamMappingService.nombreCanonico(orig));
-        this.allOdds.push(clean);
-      });
-      this.aplicarFiltros();
+    this.http.get<any>(`${environment.apiUrl}/api/odds/processed?cycle_id=${cycleId}`).subscribe({
+      next: (data) => {
+        this.totalOdds = data.totalOdds || 0;
+        this.countCasas = data.countCasas || 0;
+        this.groupedMarkets = data.groupedMarkets || [];
+        this.pairs = data.pairs || [];
+        this.pairsPreLive = data.pairsPreLive || [];
+        this.pairsPreLiveSurebets = data.pairsPreLiveSurebets || [];
+        this.pairsPreLiveNormal = data.pairsPreLiveNormal || [];
+        this.pairsLive = data.pairsLive || [];
+        this.pairsLiveSurebets = data.pairsLiveSurebets || [];
+        this.pairsLiveNormal = data.pairsLiveNormal || [];
+        this.buildCasasConOdds(data.groupedMarkets || []);
+      },
+      error: () => {}
     });
   }
 
   cargarStatsSurebets() {
-    this.loadingSurebets = true;
     this.http.get<any[]>(`${environment.apiUrl}/api/surebets-active?minRoi=1.0`).subscribe({
       next: (data) => {
         const surebets = data || [];
@@ -459,11 +415,8 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
           this.roiMaximoSurebets = Math.max(...rois);
           this.roiPromedioSurebets = Math.round((rois.reduce((a, b) => a + b, 0) / rois.length) * 100) / 100;
         }
-        this.loadingSurebets = false;
       },
-      error: () => {
-        this.loadingSurebets = false;
-      }
+      error: () => {}
     });
   }
 
@@ -471,11 +424,17 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
     if (o.casaA && o.casaB && o.cuotaA && o.cuotaB) {
       this.selectedOdd = { casaA: o.casaA, cuotaA: parseFloat(o.cuotaA), casaB: o.casaB, cuotaB: parseFloat(o.cuotaB), evento: o.evento, mercado: o.mercado };
     } else {
-      const pares = this.allOdds.filter(odd => odd.evento === o.evento && odd.mercado === o.mercado && odd.casa !== o.casa);
-      if (pares.length > 0) {
-        const pareja = pares[0];
-        this.selectedOdd = { casaA: o.casa, cuotaA: parseFloat(o.cuota || o.cuota1), casaB: pareja.casa, cuotaB: parseFloat(pareja.cuota || pareja.cuota2), evento: o.evento, mercado: o.mercado };
-      } else { this.selectedOdd = null; }
+      const found = this.groupedMarkets.find(g => g.evento === o.evento && g.mercado === o.mercado);
+      if (found) {
+        const casas = Object.entries(found.casas);
+        if (casas.length >= 2) {
+          this.selectedOdd = {
+            casaA: casas[0][0], cuotaA: (casas[0][1] as any[])[0]?.cuota || 0,
+            casaB: casas[1][0], cuotaB: (casas[1][1] as any[])[0]?.cuota || 0,
+            evento: o.evento, mercado: o.mercado
+          };
+        }
+      }
     }
   }
 
@@ -486,14 +445,26 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
 
   calcularSelecciones() {
     if (!this.selectedGroup) return;
-    const selected = Object.keys(this.selectedCasaSelections).filter(k => this.selectedCasaSelections[k]).map(k => ({ casa: k, sel: this.selectedCasaSelections[k] }));
+    const selected = Object.keys(this.selectedGroup.casas || {}).slice(0, 2);
     if (selected.length < 2) return;
-    this.selectedOdd = { casaA: selected[0].casa, cuotaA: selected[0].sel.cuota, casaB: selected[1].casa, cuotaB: selected[1].sel.cuota, evento: this.selectedGroup.evento, mercado: this.selectedGroup.mercado, seleccion1: selected[0].sel.seleccion, seleccion2: selected[1].sel.seleccion };
+    const selA = this.selectedGroup.casas[selected[0]]?.[0];
+    const selB = this.selectedGroup.casas[selected[1]]?.[0];
+    if (selA && selB) {
+      this.selectedOdd = {
+        casaA: selected[0], cuotaA: selA.cuota,
+        casaB: selected[1], cuotaB: selB.cuota,
+        evento: this.selectedGroup.evento, mercado: this.selectedGroup.mercado
+      };
+    }
   }
 
   get oddsPorCasa(): { nombre: string; count: number; pct: number }[] {
     const mapa = new Map<string, number>();
-    for (const o of this.allOdds) mapa.set(o.casa, (mapa.get(o.casa) || 0) + 1);
+    for (const g of this.groupedMarkets) {
+      for (const [casa, selecciones] of Object.entries(g.casas || {})) {
+        mapa.set(casa, (mapa.get(casa) || 0) + (selecciones as any[]).length);
+      }
+    }
     const max = Math.max(...Array.from(mapa.values()), 1);
     return Array.from(mapa.entries())
       .map(([nombre, count]) => ({ nombre, count, pct: (count / max) * 100 }))
@@ -505,14 +476,13 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   }
 
   get houseStatuses(): { name: string; color: string; active: boolean }[] {
-    const activeHouses = new Set(this.allOdds.map(o => o.casa));
+    const activeHouses = new Set(this.casasConOdds.map(c => c.nombre));
     return Object.entries(this.houseColors).map(([name, color]) => ({
       name, color, active: activeHouses.has(name)
     }));
   }
 
   ngOnDestroy() {
-    if (this.oddsSubscription) this.oddsSubscription.unsubscribe();
     this.intervals.forEach(clearInterval);
   }
 }

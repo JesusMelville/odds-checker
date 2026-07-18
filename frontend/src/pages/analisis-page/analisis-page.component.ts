@@ -123,13 +123,6 @@ interface CombinadaBet {
                 <p class="text-white font-black text-lg">{{ equipoVisitante?.name }}</p>
               </div>
             </div>
-            <!-- CASAS ODDS -->
-            <div *ngIf="matchOdds && (matchOdds['Betano'] || matchOdds['Apuesta Total'])" class="mt-4 flex justify-center gap-6">
-              <div *ngFor="let casa of ['Betano', 'Apuesta Total']" class="bg-slate-800/50 border border-slate-700 rounded-xl px-4 py-2">
-                <p class="text-xs font-bold uppercase tracking-wider" [class.text-amber-400]="casa === 'Betano'" [class.text-emerald-400]="casa === 'Apuesta Total'">{{ casa }}</p>
-                <p class="text-white text-sm font-bold">{{ (matchOdds[casa] || []) | json | slice:0:20 }}...</p>
-              </div>
-            </div>
           </div>
 
           <!-- TABS -->
@@ -426,7 +419,6 @@ export class AnalisisPageComponent implements OnInit, OnDestroy {
   equipoLocal: any = null;
   equipoVisitante: any = null;
   prediccion: any = null;
-  matchOdds: any = null;
   cargando = false;
   error = '';
   activeTab = 'resultado';
@@ -510,24 +502,20 @@ export class AnalisisPageComponent implements OnInit, OnDestroy {
     this.cargando = true;
     this.error = '';
     this.prediccion = null;
-    this.matchOdds = null;
 
-    const predReq = this.http.get<any>(
+    this.http.get<any>(
       `${environment.apiUrl}/api/predict/match?team1=${this.equipoLocal.id}&team2=${this.equipoVisitante.id}`
-    );
-    const oddsReq = this.http.get<any>(
-      `${environment.apiUrl}/api/predict/match-odds?team1=${encodeURIComponent(this.equipoLocal.name)}&team2=${encodeURIComponent(this.equipoVisitante.name)}`
-    );
-
-    Promise.all([predReq.toPromise(), oddsReq.toPromise()]).then(([pred, odds]) => {
-      this.prediccion = pred;
-      this.matchOdds = odds;
-      this.cargando = false;
-      this.activeTab = 'resultado';
-      this.procesarCombinada();
-    }).catch(e => {
-      this.error = e?.error?.error || 'Error al predecir el partido';
-      this.cargando = false;
+    ).subscribe({
+      next: (pred) => {
+        this.prediccion = pred;
+        this.cargando = false;
+        this.activeTab = 'resultado';
+        this.procesarCombinada();
+      },
+      error: (e) => {
+        this.error = e?.error?.error || 'Error al predecir el partido';
+        this.cargando = false;
+      }
     });
   }
 
@@ -535,7 +523,7 @@ export class AnalisisPageComponent implements OnInit, OnDestroy {
     if (!this.prediccion) return;
 
     const umbral = 60;
-    const allBets: CombinadaBet[] = [];
+    const allBets: any[] = [];
 
     function addBets(dict: any, titulo: string, tipo: string) {
       for (const [k, v] of Object.entries(dict)) {
@@ -560,61 +548,28 @@ export class AnalisisPageComponent implements OnInit, OnDestroy {
     addBets(this.prediccion.remates, 'remates', 'remates');
     addBets(this.prediccion.remates_a_puerta, 'remates a puerta', 'remates_puerta');
 
-    this.matchOddsForBets(allBets);
-    this.filtrarCombinada();
-  }
-
-  matchOddsForBets(bets: CombinadaBet[]) {
-    if (!this.matchOdds) return;
-
-    const keywordMap: Record<string, string[]> = {
-      'goles': ['goles'],
-      'corners': ['corners', 'esquinas', 'tiros de esquina'],
-      'tarjetas': ['tarjetas', 'yellow', 'red'],
-      'faltas': ['faltas', 'fouls'],
-      'offsides': ['offsides', 'fueras'],
-      'remates': ['remates', 'shots', 'tiros'],
-      'remates_puerta': ['remates a puerta', 'shots on', 'remates puerta', 'tiros a puerta']
-    };
-
-    for (const bet of bets) {
-      const keywords = keywordMap[bet.tipo] || [bet.tipo];
-      const casaOdds: { casa: string; cuota: number }[] = [];
-
-      for (const [casa, mercados] of Object.entries(this.matchOdds)) {
-        for (const m of (mercados as ODDS_CASA[])) {
-          const mk = m.mercado.toLowerCase();
-          if (!keywords.some(kw => mk.includes(kw))) continue;
-          for (const sel of m.selections) {
-            const sl = sel.seleccion.toLowerCase();
-            if (sl.includes('mas') || sl.includes('más') || sl.includes('over')) {
-              if (sl.includes(bet.line)) {
-                casaOdds.push({ casa, cuota: sel.cuota });
-              }
-            }
-          }
-        }
+    this.http.post<any[]>(`${environment.apiUrl}/api/odds/match-bets`, {
+      team1: this.equipoLocal.name,
+      team2: this.equipoVisitante.name,
+      bets: allBets
+    }).subscribe({
+      next: (processedBets) => {
+        this.combinadaFiltrada = processedBets
+          .filter((b: CombinadaBet) => this.marketFilters.some(f => f.key === b.tipo && f.enabled))
+          .sort((a: CombinadaBet, b: CombinadaBet) => (b.ev || 0) - (a.ev || 0));
+        this.bestValueBet = this.combinadaFiltrada.length > 0 ? this.combinadaFiltrada[0] : null;
+      },
+      error: () => {
+        this.combinadaFiltrada = [];
+        this.bestValueBet = null;
       }
-
-      casaOdds.sort((a, b) => b.cuota - a.cuota);
-      bet.bestOdds = casaOdds;
-
-      if (casaOdds.length > 0) {
-        const bestCuota = casaOdds[0].cuota;
-        const probDecimal = bet.prob / 100;
-        bet.ev = probDecimal * bestCuota - 1;
-      } else {
-        bet.ev = undefined;
-      }
-    }
+    });
   }
 
   filtrarCombinada() {
-    const enabled = this.marketFilters.filter(f => f.enabled).map(f => f.key);
     this.combinadaFiltrada = (this.prediccion?.combinada_recomendada || [])
-      .filter((b: CombinadaBet) => enabled.includes(b.tipo))
+      .filter((b: CombinadaBet) => this.marketFilters.some(f => f.key === b.tipo && f.enabled))
       .sort((a: CombinadaBet, b: CombinadaBet) => (b.ev || 0) - (a.ev || 0));
-
     this.bestValueBet = this.combinadaFiltrada.length > 0 ? this.combinadaFiltrada[0] : null;
   }
 

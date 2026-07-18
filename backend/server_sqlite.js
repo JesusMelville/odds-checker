@@ -158,9 +158,12 @@ app.post('/api/cycle/start', (req, res) => {
       const duracion = cycleStartTime ? (Date.now() - cycleStartTime) / 1000 : 0;
       db.prepare('UPDATE cycles SET finished_at = CURRENT_TIMESTAMP, duracion_seg = ? WHERE id = ?')
         .run(duracion, currentCycleId);
-      // Delete previous cycle odds
-      db.prepare('DELETE FROM raw_odds WHERE cycle_id = ?').run(currentCycleId);
-      db.prepare('DELETE FROM surebets WHERE cycle_id = ?').run(currentCycleId);
+    }
+    // Limpiar TODA la data vieja — solo quedan las odds del nuevo ciclo
+    const deletedOdds = db.prepare('DELETE FROM raw_odds').run();
+    const deletedSurebets = db.prepare('DELETE FROM surebets').run();
+    if (deletedOdds.changes + deletedSurebets.changes > 0) {
+      console.log(`[CYCLE] Limpiados ${deletedOdds.changes} odds y ${deletedSurebets.changes} surebets viejos`);
     }
 
     // Create new cycle
@@ -380,6 +383,109 @@ app.get('/api/odds/recent', (req, res) => {
     res.json(items);
   } catch (e) {
     res.status(500).json([]);
+  }
+});
+
+// === ODDS PROCESSED: cruces en backend ===
+const oddsProcessor = require('./odds-processor');
+
+app.get('/api/odds/processed', (req, res) => {
+  try {
+    const cycleId = req.query.cycle_id ? parseInt(req.query.cycle_id) : getCurrentCycleId();
+    const rows = db.prepare(
+      'SELECT evento, casa, mercado, seleccion, cuota, tipo_mercado, liga, deporte, es_pre_live FROM raw_odds WHERE cycle_id = ?'
+    ).all(cycleId);
+    const odds = rows.filter(r => r.cuota != null && r.seleccion).map(r => ({
+      ...r, cuota: parseFloat(r.cuota) || 0
+    }));
+    const result = oddsProcessor.processAllOdds(odds);
+    res.json({ ...result, cycle_id: cycleId });
+  } catch (e) {
+    console.error('[ODDS PROCESSED] Error:', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// === MATCH ODDS FOR BETS: odds reales para combinadas ===
+app.post('/api/odds/match-bets', (req, res) => {
+  try {
+    const { team1, team2, bets } = req.body;
+    if (!team1 || !team2 || !bets) return res.status(400).json({ error: 'team1, team2, and bets required' });
+
+    const cycleId = req.body.cycle_id ? parseInt(req.body.cycle_id) : getCurrentCycleId();
+    const rows = db.prepare(
+      'SELECT evento, casa, mercado, seleccion, cuota FROM raw_odds WHERE cycle_id = ?'
+    ).all(cycleId);
+
+    const t1 = team1.toLowerCase();
+    const t2 = team2.toLowerCase();
+
+    const matched = rows.filter(r => {
+      if (r.cuota == null) return false;
+      const ev = (r.evento || '').toLowerCase();
+      return (ev.includes(t1) || ev.includes(t2));
+    });
+
+    const casasFinal = {};
+    for (const r of matched) {
+      if (!casasFinal[r.casa]) casasFinal[r.casa] = [];
+      const mMap = new Map(casasFinal[r.casa].map(m => [m.mercado, m]));
+      const mk = r.mercado || '';
+      if (!mMap.has(mk)) mMap.set(mk, { mercado: mk, selections: [] });
+      mMap.get(mk).selections.push({ seleccion: r.seleccion, cuota: parseFloat(r.cuota) || 0 });
+      casasFinal[r.casa] = Array.from(mMap.values());
+    }
+
+    const keywordMap = {
+      'goles': ['goles'],
+      'corners': ['corners', 'esquinas', 'tiros de esquina'],
+      'tarjetas': ['tarjetas', 'yellow', 'red'],
+      'faltas': ['faltas', 'fouls'],
+      'offsides': ['offsides', 'fueras'],
+      'remates': ['remates', 'shots', 'tiros'],
+      'remates_puerta': ['remates a puerta', 'shots on', 'remates puerta', 'tiros a puerta']
+    };
+
+    for (const bet of bets) {
+      const keywords = keywordMap[bet.tipo] || [bet.tipo];
+      const casaOdds = [];
+
+      for (const [casa, mercados] of Object.entries(casasFinal)) {
+        for (const m of mercados) {
+          const mk = m.mercado.toLowerCase();
+          if (!keywords.some(kw => mk.includes(kw))) continue;
+
+          if (mk.includes('1er tiempo') || mk.includes('2do tiempo') || mk.includes('primer tiempo') || mk.includes('primer') || mk.includes('1°')) {
+            continue;
+          }
+
+          for (const sel of m.selections) {
+            const sl = sel.seleccion.toLowerCase();
+            if (sl.includes('mas') || sl.includes('más') || sl.includes('over')) {
+              if (sl.includes(bet.line)) {
+                casaOdds.push({ casa, cuota: sel.cuota });
+              }
+            }
+          }
+        }
+      }
+
+      casaOdds.sort((a, b) => b.cuota - a.cuota);
+      bet.bestOdds = casaOdds;
+
+      if (casaOdds.length > 0) {
+        const bestCuota = casaOdds[0].cuota;
+        const probDecimal = bet.prob / 100;
+        bet.ev = probDecimal * bestCuota - 1;
+      } else {
+        bet.ev = null;
+      }
+    }
+
+    res.json(bets);
+  } catch (e) {
+    console.error('[MATCH BETS] Error:', e.message);
+    res.status(500).json({ error: e.message });
   }
 });
 
