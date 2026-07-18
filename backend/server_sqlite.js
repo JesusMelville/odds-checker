@@ -75,6 +75,16 @@ db.exec(`
     last_seen DATETIME DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (normalized_key, original_name, casa)
   );
+
+  CREATE TABLE IF NOT EXISTS cycles (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    started_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    finished_at DATETIME,
+    total_odds INTEGER DEFAULT 0,
+    total_casas INTEGER DEFAULT 0,
+    duracion_seg REAL,
+    notas TEXT
+  );
 `);
 
 console.log('SQLite: Conectada OK');
@@ -84,6 +94,8 @@ try { db.prepare("ALTER TABLE surebets ADD COLUMN resultado TEXT DEFAULT 'pendie
 try { db.prepare("ALTER TABLE surebets ADD COLUMN ganancia REAL").run(); } catch (e) {}
 try { db.prepare("ALTER TABLE raw_odds ADD COLUMN es_pre_live INTEGER DEFAULT 1").run(); } catch (e) {}
 try { db.prepare("ALTER TABLE surebets ADD COLUMN es_pre_live INTEGER DEFAULT 1").run(); } catch (e) {}
+try { db.prepare("ALTER TABLE raw_odds ADD COLUMN cycle_id INTEGER").run(); } catch (e) {}
+try { db.prepare("ALTER TABLE surebets ADD COLUMN cycle_id INTEGER").run(); } catch (e) {}
 
 db.exec(`
   CREATE INDEX IF NOT EXISTS idx_raw_fecha ON raw_odds(fecha DESC);
@@ -91,6 +103,8 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_raw_casa ON raw_odds(casa);
   CREATE INDEX IF NOT EXISTS idx_sb_estado ON surebets(estado, roi_porcentaje);
   CREATE INDEX IF NOT EXISTS idx_sb_timestamp ON surebets(timestamp DESC);
+  CREATE INDEX IF NOT EXISTS idx_raw_cycle ON raw_odds(cycle_id);
+  CREATE INDEX IF NOT EXISTS idx_sb_cycle ON surebets(cycle_id);
 `);
 console.log('SQLite: Indexes OK');
 
@@ -113,11 +127,84 @@ io.on('connection', (socket) => {
   console.log('Dashboard vinculado:', socket.id);
   const surebets = db.prepare('SELECT * FROM surebets WHERE estado = ? ORDER BY timestamp DESC LIMIT 20').all('activo');
   socket.emit('initial-surebets', surebets);
-  const rows = db.prepare('SELECT * FROM raw_odds ORDER BY fecha DESC LIMIT 50').all();
+  const cycleId = getCurrentCycleId();
+  const rows = db.prepare('SELECT * FROM raw_odds WHERE cycle_id = ? ORDER BY fecha DESC LIMIT 50').all(cycleId);
   socket.emit('initial-data', rows);
+  socket.emit('cycle-info', { cycle_id: cycleId, started_at: cycleStartTime });
 });
 
-// === LIMPIAR DATOS SCRAPERS ===
+// === CYCLE MANAGEMENT ===
+let currentCycleId = null;
+let cycleStartTime = null;
+
+function getCurrentCycleId() {
+  if (!currentCycleId) {
+    const row = db.prepare('SELECT id FROM cycles ORDER BY id DESC LIMIT 1').get();
+    if (row) {
+      currentCycleId = row.id;
+    } else {
+      const r = db.prepare('INSERT INTO cycles DEFAULT VALUES').run();
+      currentCycleId = r.lastInsertRowid;
+    }
+  }
+  return currentCycleId;
+}
+
+// Start new cycle — clean previous odds
+app.post('/api/cycle/start', (req, res) => {
+  try {
+    // Close previous cycle
+    if (currentCycleId) {
+      const duracion = cycleStartTime ? (Date.now() - cycleStartTime) / 1000 : 0;
+      db.prepare('UPDATE cycles SET finished_at = CURRENT_TIMESTAMP, duracion_seg = ? WHERE id = ?')
+        .run(duracion, currentCycleId);
+      // Delete previous cycle odds
+      db.prepare('DELETE FROM raw_odds WHERE cycle_id = ?').run(currentCycleId);
+      db.prepare('DELETE FROM surebets WHERE cycle_id = ?').run(currentCycleId);
+    }
+
+    // Create new cycle
+    const r = db.prepare('INSERT INTO cycles DEFAULT VALUES').run();
+    currentCycleId = r.lastInsertRowid;
+    cycleStartTime = Date.now();
+
+    console.log(`[CYCLE] Nuevo ciclo #${currentCycleId} iniciado`);
+    io.emit('cycle-started', { cycle_id: currentCycleId });
+    res.json({ status: 'ok', cycle_id: currentCycleId });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Get current cycle
+app.get('/api/cycle/current', (req, res) => {
+  try {
+    const id = getCurrentCycleId();
+    const cycle = db.prepare('SELECT * FROM cycles WHERE id = ?').get(id);
+    const oddsCount = db.prepare('SELECT COUNT(*) as cnt FROM raw_odds WHERE cycle_id = ?').get(id);
+    res.json({ ...cycle, odds_count: oddsCount.cnt });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Cycle history
+app.get('/api/cycle/history', (req, res) => {
+  try {
+    const rows = db.prepare(`
+      SELECT c.*, 
+        (SELECT COUNT(*) FROM raw_odds WHERE cycle_id = c.id) as odds_count,
+        (SELECT COUNT(DISTINCT casa) FROM raw_odds WHERE cycle_id = c.id) as casas_count,
+        (SELECT COUNT(*) FROM surebets WHERE cycle_id = c.id) as surebets_count
+      FROM cycles c ORDER BY c.id DESC LIMIT 50
+    `).all();
+    res.json(rows);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// === LIMPIAR DATOS SCRAPERS (legacy) ===
 app.post('/api/clear-odds', (req, res) => {
   try {
     db.exec('DELETE FROM raw_odds; DELETE FROM surebets;');
@@ -154,22 +241,25 @@ app.post('/api/update-odds', (req, res) => {
   console.log(`RECIBIDO: ${data.evento} | ${data.casa}`);
   const parsedCuota = parseFloat(data.cuota) || 0;
   try {
+    const cycleId = getCurrentCycleId();
     const stmt = db.prepare(`
-      INSERT INTO raw_odds (evento, casa, mercado, seleccion, cuota, tipo_mercado, liga, deporte, es_pre_live, fecha)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+      INSERT INTO raw_odds (evento, casa, mercado, seleccion, cuota, tipo_mercado, liga, deporte, es_pre_live, cycle_id, fecha)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
       ON CONFLICT(evento, casa, mercado, seleccion) DO UPDATE SET
         cuota = excluded.cuota,
         tipo_mercado = excluded.tipo_mercado,
         liga = excluded.liga,
         deporte = excluded.deporte,
         es_pre_live = excluded.es_pre_live,
+        cycle_id = excluded.cycle_id,
         fecha = CURRENT_TIMESTAMP
     `);
     stmt.run(
       data.evento, data.casa, data.mercado || '',
       data.seleccion || '', parsedCuota,
       data.tipo_mercado || '', data.liga || '', data.deporte || 'Futbol',
-      data.es_pre_live != null ? (data.es_pre_live ? 1 : 0) : 1
+      data.es_pre_live != null ? (data.es_pre_live ? 1 : 0) : 1,
+      cycleId
     );
     io.emit('new-opportunity', data);
     res.json({ status: 'ok' });
@@ -201,15 +291,17 @@ app.post('/api/update-odds-batch', (req, res) => {
     return res.status(400).json({ status: 'error', message: 'Ningun odd valido en el batch', rechazados });
   }
   try {
+    const cycleId = getCurrentCycleId();
     const stmt = db.prepare(`
-      INSERT INTO raw_odds (evento, casa, mercado, seleccion, cuota, tipo_mercado, liga, deporte, es_pre_live, fecha)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+      INSERT INTO raw_odds (evento, casa, mercado, seleccion, cuota, tipo_mercado, liga, deporte, es_pre_live, cycle_id, fecha)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
       ON CONFLICT(evento, casa, mercado, seleccion) DO UPDATE SET
         cuota = excluded.cuota,
         tipo_mercado = excluded.tipo_mercado,
         liga = excluded.liga,
         deporte = excluded.deporte,
         es_pre_live = excluded.es_pre_live,
+        cycle_id = excluded.cycle_id,
         fecha = CURRENT_TIMESTAMP
     `);
     const upsertMany = db.transaction((items) => {
@@ -218,13 +310,14 @@ app.post('/api/update-odds-batch', (req, res) => {
           d.evento, d.casa, d.mercado || '',
           d.seleccion || '', parseFloat(d.cuota) || 0,
           d.tipo_mercado || '', d.liga || '', d.deporte || 'Futbol',
-          d.es_pre_live != null ? (d.es_pre_live ? 1 : 0) : 1
+          d.es_pre_live != null ? (d.es_pre_live ? 1 : 0) : 1,
+          cycleId
         );
       }
     });
     upsertMany(validos);
-    io.emit('batch-updated', { count: validos.length });
-    res.json({ status: 'ok', upserted: validos.length, rejected: rechazados.length });
+    io.emit('batch-updated', { count: validos.length, cycle_id: cycleId });
+    res.json({ status: 'ok', upserted: validos.length, rejected: rechazados.length, cycle_id: cycleId });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -235,11 +328,14 @@ app.post('/api/update-odds-batch', (req, res) => {
 app.get('/api/odds/grouped', (req, res) => {
   try {
     const preLive = req.query.pre_live;
-    let where = '';
-    if (preLive === '1') where = ' WHERE es_pre_live = 1';
-    else if (preLive === '0') where = ' WHERE es_pre_live = 0';
+    const reqCycleId = req.query.cycle_id;
+    const cycleId = reqCycleId ? parseInt(reqCycleId) : getCurrentCycleId();
+    let where = ' WHERE cycle_id = ?';
+    const params = [cycleId];
+    if (preLive === '1') { where += ' AND es_pre_live = 1'; }
+    else if (preLive === '0') { where += ' AND es_pre_live = 0'; }
 
-    const rows = db.prepare(`SELECT evento, casa, mercado, seleccion, cuota, tipo_mercado, liga, deporte, es_pre_live FROM raw_odds${where} ORDER BY fecha DESC`).all();
+    const rows = db.prepare(`SELECT evento, casa, mercado, seleccion, cuota, tipo_mercado, liga, deporte, es_pre_live FROM raw_odds${where} ORDER BY fecha DESC`).all(...params);
 
     const eventos = new Map();
     for (const r of rows) {
@@ -254,7 +350,7 @@ app.get('/api/odds/grouped', (req, res) => {
     }
 
     const result = Array.from(eventos.values());
-    res.json({ eventos: result, total: result.length, totalOdds: rows.length });
+    res.json({ eventos: result, total: result.length, totalOdds: rows.length, cycle_id: cycleId });
   } catch (e) {
     res.status(500).json({ eventos: [], total: 0, totalOdds: 0 });
   }
@@ -684,6 +780,79 @@ app.get('/api/market-mapping', (req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
+
+// === PREDICTOR POISSON ===
+const { runPrediction, searchTeams, apiStats } = require('./predictor');
+
+app.get('/api/predict/search', async (req, res) => {
+  try {
+    const q = (req.query.q || '').trim();
+    if (q.length < 2) return res.json([]);
+    const teams = await searchTeams(q);
+    res.json(teams);
+  } catch (e) {
+    res.status(500).json([]);
+  }
+});
+
+app.get('/api/predict/stats', (req, res) => {
+  res.json(apiStats);
+});
+
+app.get('/api/predict/match', async (req, res) => {
+  try {
+    const team1 = parseInt(req.query.team1);
+    const team2 = parseInt(req.query.team2);
+    if (!team1 || !team2) return res.status(400).json({ error: 'team1 y team2 requeridos' });
+    const prediction = await runPrediction(team1, team2);
+    res.json(prediction);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get('/api/predict/match-odds', (req, res) => {
+  try {
+    const team1 = (req.query.team1 || '').trim();
+    const team2 = (req.query.team2 || '').trim();
+    if (!team1 || !team2) return res.status(400).json({ error: 'team1 y team2 names requeridos' });
+
+    const cycleId = getCurrentCycleId();
+    const casas = ['Betano', 'Apuesta Total'];
+
+    const rows = db.prepare(`
+      SELECT evento, casa, mercado, seleccion, cuota, liga, fecha
+      FROM raw_odds
+      WHERE cycle_id = ?
+        AND casa IN ('Betano', 'Apuesta Total')
+        AND seleccion IS NOT NULL AND cuota IS NOT NULL
+      ORDER BY casa, mercado, cuota DESC
+    `).all(cycleId);
+
+    const filtered = rows.filter(r => {
+      const ev = r.evento.toLowerCase();
+      return ev.includes(team1.toLowerCase()) && ev.includes(team2.toLowerCase());
+    });
+
+    const grouped = {};
+    for (const r of filtered) {
+      const key = `${r.casa}|${r.mercado}`;
+      if (!grouped[key]) grouped[key] = { casa: r.casa, mercado: r.mercado, selections: [] };
+      grouped[key].selections.push({ seleccion: r.seleccion, cuota: r.cuota });
+    }
+
+    const result = Object.values(grouped).reduce((acc, g) => {
+      if (!acc[g.casa]) acc[g.casa] = [];
+      acc[g.casa].push({ mercado: g.mercado, selections: g.selections });
+      return acc;
+    }, {});
+
+    res.json(result);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Backend SQLite corriendo en http://localhost:${PORT}`);
 });

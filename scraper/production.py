@@ -145,7 +145,20 @@ class ProductionManager:
         self.logger.info(f"CICLO #{self.ciclo} - {ciclo_start.strftime('%H:%M:%S')}")
         self.logger.info("=" * 60)
 
-        self.logger.info("Iniciando scraping (sin limpiar BD - upsert)...")
+        # Iniciar nuevo ciclo en backend — limpia data anterior
+        try:
+            import requests
+            backend_url = os.environ.get('BACKEND_URL', 'http://127.0.0.1:3000')
+            r = requests.post(f"{backend_url.rstrip('/')}/api/cycle/start", json={}, timeout=5.0)
+            if r.status_code == 200:
+                data = r.json()
+                self.logger.info(f"Nuevo ciclo backend #{data.get('cycle_id')}")
+            else:
+                self.logger.warning(f"Error iniciando ciclo: HTTP {r.status_code}")
+        except Exception as e:
+            self.logger.warning(f"No se pudo iniciar ciclo en backend: {e}")
+
+        self.logger.info("Iniciando scraping...")
 
 
         scrapers = [

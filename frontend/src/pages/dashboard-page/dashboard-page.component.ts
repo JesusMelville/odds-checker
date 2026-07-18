@@ -50,15 +50,37 @@ import { environment } from '../../environments/environment';
           <app-stat-card label="Estado" value="En Vivo" colorClass="text-emerald-400"></app-stat-card>
         </div>
 
-        <div *ngIf="activeTab === 'scanner'" class="grid grid-cols-2 sm:grid-cols-3 gap-4">
+        <div *ngIf="activeTab === 'scanner'" class="grid grid-cols-2 sm:grid-cols-4 gap-4">
           <app-stat-card label="Partidos / Mercados" [value]="allOdds.length" colorClass="text-blue-400"></app-stat-card>
           <app-stat-card label="Casas Detectadas" [value]="countCasas" colorClass="text-emerald-400"></app-stat-card>
           <app-stat-card label="Mercados Overlap" [value]="groupedMarkets.length" colorClass="text-purple-400"></app-stat-card>
+          <app-stat-card label="Ciclo Actual" [value]="'#' + currentCycleId" colorClass="text-amber-400"></app-stat-card>
         </div>
       </div>
 
       <div content>
-        <div class="flex justify-end mb-4">
+        <div class="flex justify-end items-center gap-2 mb-4">
+          <div class="relative">
+            <button (click)="toggleCycleSelector()"
+                    class="text-[10px] bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-1.5 rounded-lg font-black uppercase tracking-widest transition-all border border-slate-700">
+              Ciclo #{{ currentCycleId }}
+            </button>
+            <div *ngIf="showCycleSelector" class="absolute z-50 right-0 mt-1 w-72 bg-slate-800 border border-slate-600 rounded-lg shadow-xl max-h-60 overflow-y-auto">
+               <div *ngFor="let c of cycleHistory" (click)="selectCycle(c.id)"
+                    class="px-4 py-2.5 hover:bg-emerald-500/20 cursor-pointer flex justify-between items-center border-b border-slate-700"
+                    [ngStyle]="c.id === currentCycleId ? {'background-color': 'rgba(16, 185, 129, 0.1)'} : {}">
+                <div>
+                  <span class="text-white text-sm font-bold">#{{ c.id }}</span>
+                  <span class="text-slate-500 text-xs ml-2">{{ c.started_at | date:'short' }}</span>
+                </div>
+                <div class="text-right">
+                  <span class="text-emerald-400 text-xs font-bold">{{ c.odds_count }} odds</span>
+                  <span class="text-slate-500 text-xs ml-1">{{ c.casas_count }} casas</span>
+                </div>
+              </div>
+              <div *ngIf="cycleHistory.length === 0" class="text-slate-500 text-xs text-center py-4">Sin historial</div>
+            </div>
+          </div>
           <button (click)="triggerCycle()" [disabled]="cargandoCiclo"
                   class="text-[10px] bg-slate-800 hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed text-slate-300 px-3 py-1.5 rounded-lg font-black uppercase tracking-widest transition-all border border-slate-700">
             {{ cargandoCiclo ? 'Actualizando...' : '⟳ Actualizar' }}
@@ -186,6 +208,10 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
 
   casasDisponibles = ['OlimpoBet', 'Apuesta Total', 'Betano', 'DoradoBet', 'Inkabet', 'RushBet', 'Stake', 'Atlantic', 'Betsson', 'Meridianbet', 'Caliente', 'Tinbet'];
 
+  currentCycleId: number = 0;
+  cycleHistory: any[] = [];
+  showCycleSelector = false;
+
   private oddsSubscription!: Subscription;
   private intervals: any[] = [];
 
@@ -200,6 +226,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
 
   ngOnInit() {
     this.loadHistory();
+    this.loadCycleInfo();
     this.bancaService.loadAccounts();
     this.teamMappingService.cargarTeamMappings();
 
@@ -285,8 +312,43 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
     this.cargandoCiclo = true;
     this.http.post(`${environment.apiUrl}/api/admin/trigger-cycle`, {}).subscribe({ next: () => {}, error: () => {} });
     let polls = 0;
-    const poll = setInterval(() => { this.loadHistory(); this.cargarStatsSurebets(); polls++; if (polls > 18) { clearInterval(poll); this.cargandoCiclo = false; } }, 10000);
+    const poll = setInterval(() => { this.loadHistory(); this.loadCycleInfo(); this.cargarStatsSurebets(); polls++; if (polls > 18) { clearInterval(poll); this.cargandoCiclo = false; } }, 10000);
     setTimeout(() => { clearInterval(poll); this.cargandoCiclo = false; }, 180000);
+  }
+
+  loadCycleInfo() {
+    this.http.get<any>(`${environment.apiUrl}/api/cycle/current`).subscribe({
+      next: (data) => {
+        if (data) {
+          this.currentCycleId = data.id || 0;
+        }
+      },
+      error: () => {}
+    });
+  }
+
+  toggleCycleSelector() {
+    this.showCycleSelector = !this.showCycleSelector;
+    if (this.showCycleSelector && this.cycleHistory.length === 0) {
+      this.http.get<any[]>(`${environment.apiUrl}/api/cycle/history`).subscribe({
+        next: (data) => this.cycleHistory = data || [],
+        error: () => {}
+      });
+    }
+  }
+
+  selectCycle(cycleId: number) {
+    this.showCycleSelector = false;
+    this.currentCycleId = cycleId;
+    this.allOdds = [];
+    this.http.get<any[]>(`${environment.apiUrl}/api/history?porCasa=5000&cycle_id=${cycleId}`).subscribe(data => {
+      (data || []).forEach(o => {
+        if (OddsService.esEventoVirtual(o.evento)) return;
+        const clean = this.pairProcessor.transformarOdd(o, (orig) => this.teamMappingService.nombreCanonico(orig));
+        this.allOdds.push(clean);
+      });
+      this.aplicarFiltros();
+    });
   }
 
   cargarStatsSurebets() {
