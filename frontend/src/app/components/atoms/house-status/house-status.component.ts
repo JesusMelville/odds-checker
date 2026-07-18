@@ -2,6 +2,7 @@ import { Component, OnInit, OnDestroy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { OddsService } from '../../../core/services/odds.service';
+import { HOUSES, HouseConfig } from '../../../core/data/house-config';
 import { Subscription } from 'rxjs';
 import { environment } from '../../../../environments/environment';
 
@@ -28,7 +29,7 @@ import { environment } from '../../../../environments/environment';
             <span [style.color]="casa.activa ? casa.color : ''"
                   [class]="casa.activa ? 'font-bold' : 'text-slate-500'"
                   class="text-sm uppercase font-black tracking-wider transition-colors">
-              {{ casa.nombre }}
+              {{ casa.name }}
             </span>
           </div>
           
@@ -41,20 +42,7 @@ import { environment } from '../../../../environments/environment';
   `
 })
 export class HouseStatusComponent implements OnInit, OnDestroy {
-  casas: any[] = [
-    { nombre: 'Apuesta Total', activa: false, color: '#10b981' },
-    { nombre: 'Betano', activa: false, color: '#f59e0b' },
-    { nombre: 'Stake', activa: false, color: '#6366f1' },
-    { nombre: 'OlimpoBet', activa: false, color: '#ef4444' },
-    { nombre: 'DoradoBet', activa: false, color: '#eab308' },
-    { nombre: 'Inkabet', activa: false, color: '#06b6d4' },
-    { nombre: 'RushBet', activa: false, color: '#f97316' },
-    { nombre: 'Atlantic', activa: false, color: '#8b5cf6' },
-    { nombre: 'Betsson', activa: false, color: '#ec4899' },
-    { nombre: 'Meridianbet', activa: false, color: '#14b8a6' },
-    { nombre: 'Caliente', activa: false, color: '#f43f5e' },
-    { nombre: 'Tinbet', activa: false, color: '#22d3ee' },
-  ];
+  casas: (HouseConfig & { activa: boolean })[] = HOUSES.map(h => ({ ...h, activa: false }));
 
   private subscription: Subscription = new Subscription();
   private readonly STORAGE_KEY = 'odds_checker_active_houses';
@@ -69,7 +57,7 @@ export class HouseStatusComponent implements OnInit, OnDestroy {
         const activas = new Set(odds.map(o => o.casa).filter(Boolean));
         let cambio = false;
         this.casas.forEach(c => {
-          if (activas.has(c.nombre) && !c.activa) {
+          if (activas.has(c.name) && !c.activa) {
             c.activa = true;
             cambio = true;
           }
@@ -85,7 +73,7 @@ export class HouseStatusComponent implements OnInit, OnDestroy {
       if (stored) {
         const activas = JSON.parse(stored) as string[];
         this.casas.forEach(c => {
-          if (activas.includes(c.nombre)) c.activa = true;
+          if (activas.includes(c.name)) c.activa = true;
         });
       }
     } catch {}
@@ -93,7 +81,7 @@ export class HouseStatusComponent implements OnInit, OnDestroy {
 
   private _guardarEnStorage() {
     try {
-      const activas = this.casas.filter(c => c.activa).map(c => c.nombre);
+      const activas = this.casas.filter(c => c.activa).map(c => c.name);
       localStorage.setItem(this.STORAGE_KEY, JSON.stringify(activas));
     } catch {}
   }
@@ -102,7 +90,7 @@ export class HouseStatusComponent implements OnInit, OnDestroy {
     this.http.get<string[]>(`${environment.apiUrl}/api/casas`).subscribe(data => {
       let cambio = false;
       (data || []).forEach(nombre => {
-        const c = this.casas.find(x => x.nombre === nombre);
+        const c = this.casas.find(x => x.name === nombre);
         if (c && !c.activa) {
           c.activa = true;
           cambio = true;

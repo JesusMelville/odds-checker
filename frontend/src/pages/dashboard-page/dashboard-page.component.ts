@@ -17,6 +17,7 @@ import { TeamMappingService } from '../../app/core/services/team-mapping.service
 import { ManualCalculatorService } from '../../app/core/services/manual-calculator.service';
 import { BancaService } from '../../app/core/services/banca.service';
 import { MERCEDES_REF, DETALLE_CASAS, COLUMNAS_MERCADOS } from '../../app/core/data/market-data';
+import { HOUSE_COLORS, CASAS_DISPONIBLES } from '../../app/core/data/house-config';
 import { Subscription } from 'rxjs';
 import { environment } from '../../environments/environment';
 
@@ -31,6 +32,7 @@ import { environment } from '../../environments/environment';
       <div header class="mb-10">
         <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
           <div class="bg-slate-900 p-1 rounded-xl border border-slate-800 flex flex-wrap shadow-lg">
+            <button (click)="activeTab = 'overview'" [class]="activeTab === 'overview' ? 'bg-emerald-500 text-white shadow-md' : 'text-slate-400 hover:text-white'" class="px-4 sm:px-6 py-2.5 rounded-lg text-xs sm:text-sm font-black uppercase transition-all">Overview</button>
             <button (click)="activeTab = 'scanner'" [class]="activeTab === 'scanner' ? 'bg-emerald-500 text-white shadow-md' : 'text-slate-400 hover:text-white'" class="px-4 sm:px-6 py-2.5 rounded-lg text-xs sm:text-sm font-black uppercase transition-all">Scanner</button>
             <button (click)="activeTab = 'surebets'" [class]="activeTab === 'surebets' ? 'bg-emerald-500 text-white shadow-md' : 'text-slate-400 hover:text-white'" class="px-4 sm:px-6 py-2.5 rounded-lg text-xs sm:text-sm font-black uppercase transition-all">Surebets</button>
             <button (click)="activeTab = 'calculadora'" [class]="activeTab === 'calculadora' ? 'bg-emerald-500 text-white shadow-md' : 'text-slate-400 hover:text-white'" class="px-4 sm:px-6 py-2.5 rounded-lg text-xs sm:text-sm font-black uppercase transition-all">Calculadora</button>
@@ -59,6 +61,91 @@ import { environment } from '../../environments/environment';
       </div>
 
       <div content>
+        <!-- LOADING BAR -->
+        <div *ngIf="loadingOdds || loadingSurebets" class="mb-4">
+          <div class="bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-4 py-2 flex items-center gap-3">
+            <div class="w-4 h-4 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin"></div>
+            <span class="text-emerald-400 text-sm font-bold">{{ loadingOdds ? 'Cargando odds...' : 'Cargando surebets...' }}</span>
+          </div>
+        </div>
+
+        <!-- ERROR -->
+        <div *ngIf="loadingError" class="mb-4">
+          <div class="bg-red-500/10 border border-red-500/30 rounded-xl px-4 py-2 flex items-center justify-between">
+            <span class="text-red-400 text-sm font-bold">{{ loadingError }}</span>
+            <button (click)="loadHistory()" class="text-red-400 hover:text-white text-xs font-bold">Reintentar</button>
+          </div>
+        </div>
+
+        <!-- OVERVIEW TAB -->
+        <div *ngIf="activeTab === 'overview'" class="space-y-6">
+          <!-- STATS GRID -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+            <div class="bg-slate-900/50 border border-slate-700 rounded-2xl p-5">
+              <p class="text-xs text-slate-500 uppercase font-bold tracking-wider mb-1">Odds Totales</p>
+              <p class="text-3xl font-black text-blue-400">{{ allOdds.length }}</p>
+            </div>
+            <div class="bg-slate-900/50 border border-slate-700 rounded-2xl p-5">
+              <p class="text-xs text-slate-500 uppercase font-bold tracking-wider mb-1">Casas Activas</p>
+              <p class="text-3xl font-black text-emerald-400">{{ countCasas }}</p>
+            </div>
+            <div class="bg-slate-900/50 border border-slate-700 rounded-2xl p-5">
+              <p class="text-xs text-slate-500 uppercase font-bold tracking-wider mb-1">Surebets</p>
+              <p class="text-3xl font-black text-amber-400">{{ countSurebetsActivos }}</p>
+            </div>
+            <div class="bg-slate-900/50 border border-slate-700 rounded-2xl p-5">
+              <p class="text-xs text-slate-500 uppercase font-bold tracking-wider mb-1">Ciclo</p>
+              <p class="text-3xl font-black text-purple-400">#{{ currentCycleId }}</p>
+            </div>
+          </div>
+
+          <!-- ODDS POR CASA -->
+          <div class="bg-slate-900/50 border border-slate-700 rounded-2xl p-6">
+            <h3 class="text-sm font-black text-slate-400 uppercase tracking-wider mb-4">Odds por Casa</h3>
+            <div class="space-y-2">
+              <div *ngFor="let casa of oddsPorCasa" class="flex items-center gap-3">
+                <span class="text-xs font-bold w-28 truncate" [style.color]="houseColors[casa.nombre]">{{ casa.nombre }}</span>
+                <div class="flex-1 h-4 bg-slate-800 rounded-full overflow-hidden">
+                  <div class="h-full rounded-full transition-all" [style.width.%]="casa.pct" [style.background-color]="houseColors[casa.nombre]"></div>
+                </div>
+                <span class="text-xs font-bold text-slate-400 w-16 text-right">{{ casa.count | number }}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- SUREBETS TOP 5 -->
+          <div class="bg-slate-900/50 border border-slate-700 rounded-2xl p-6">
+            <h3 class="text-sm font-black text-slate-400 uppercase tracking-wider mb-4">Top Surebets Recientes</h3>
+            <div *ngIf="topSurebets.length === 0" class="text-slate-600 text-sm text-center py-4">Sin surebets detectados</div>
+            <div *ngFor="let sb of topSurebets" class="flex items-center justify-between bg-slate-800/50 rounded-lg px-4 py-3 mb-2">
+              <div class="flex-1">
+                <p class="text-white text-sm font-bold">{{ sb.evento }}</p>
+                <p class="text-slate-500 text-xs">{{ sb.mercado }} | {{ sb.casa_a }} vs {{ sb.casa_b }}</p>
+              </div>
+              <div class="text-right">
+                <span class="text-emerald-400 font-black text-sm">+{{ sb.roi_porcentaje }}%</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- HOUSE STATUS -->
+          <div class="bg-slate-900/50 border border-slate-700 rounded-2xl p-6">
+            <h3 class="text-sm font-black text-slate-400 uppercase tracking-wider mb-4">Estado de Casas</h3>
+            <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
+              <div *ngFor="let h of houseStatuses" class="flex items-center gap-2 bg-slate-800/50 rounded-lg px-3 py-2">
+                <span class="w-2 h-2 rounded-full" [style.background-color]="h.color" [class.animate-pulse]="h.active"></span>
+                <span class="text-xs font-bold" [class.text-white]="h.active" [class.text-slate-600]="!h.active">{{ h.name }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SEARCH BAR (for Scanner/Surebets) -->
+        <div *ngIf="activeTab === 'scanner' || activeTab === 'surebets'" class="mb-4">
+          <input [(ngModel)]="searchQuery" placeholder="Buscar por nombre de evento..."
+                 class="w-full bg-slate-800 border border-slate-600 rounded-lg px-4 py-2.5 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 transition text-sm" />
+        </div>
+
         <div class="flex justify-end items-center gap-2 mb-4">
           <div class="relative">
             <button (click)="toggleCycleSelector()"
@@ -167,7 +254,7 @@ import { environment } from '../../environments/environment';
   `
 })
 export class DashboardPageComponent implements OnInit, OnDestroy {
-  activeTab: 'surebets' | 'scanner' | 'banca' | 'calculadora' | 'mercados' = 'scanner';
+  activeTab: 'overview' | 'surebets' | 'scanner' | 'banca' | 'calculadora' | 'mercados' = 'overview';
   selectedOdd: any = null;
   allOdds: any[] = [];
   filteredOdds: any[] = [];
@@ -179,6 +266,8 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   countSurebetsActivos = 0;
   roiPromedioSurebets = 0;
   roiMaximoSurebets = 0;
+
+  searchQuery = '';
 
   pairs: any[] = [];
   pairsPreLive: any[] = [];
@@ -197,20 +286,19 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   DETALLE_CASAS = DETALLE_CASAS;
   COLUMNAS_MERCADOS = COLUMNAS_MERCADOS;
 
-  houseColors: Record<string, string> = {
-    'Apuesta Total': '#10b981', 'Betano': '#f59e0b', 'Stake': '#6366f1',
-    'OlimpoBet': '#ef4444', 'DoradoBet': '#eab308', 'Inkabet': '#06b6d4',
-    'RushBet': '#f97316', 'Atlantic': '#8b5cf6', 'Betsson': '#ec4899',
-    'Meridianbet': '#14b8a6', 'Caliente': '#f43f5e',
-  };
+  houseColors: Record<string, string> = HOUSE_COLORS;
 
   casasConOddsCache: { nombre: string; grupos: any[]; eventos: number }[] = [];
 
-  casasDisponibles = ['OlimpoBet', 'Apuesta Total', 'Betano', 'DoradoBet', 'Inkabet', 'RushBet', 'Stake', 'Atlantic', 'Betsson', 'Meridianbet', 'Caliente', 'Tinbet'];
+  casasDisponibles = CASAS_DISPONIBLES;
 
   currentCycleId: number = 0;
   cycleHistory: any[] = [];
   showCycleSelector = false;
+
+  loadingOdds = false;
+  loadingSurebets = false;
+  loadingError = '';
 
   private oddsSubscription!: Subscription;
   private intervals: any[] = [];
@@ -296,15 +384,24 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   }
 
   loadHistory() {
-    this.http.get<any[]>(`${environment.apiUrl}/api/history?porCasa=5000`).subscribe(data => {
-      const existing = new Set(this.allOdds.map(o => o.evento+'|'+o.casa+'|'+o.mercado+'|'+o.seleccion));
-      (data || []).forEach(o => {
-        if (OddsService.esEventoVirtual(o.evento)) return;
-        const clean = this.pairProcessor.transformarOdd(o, (orig) => this.teamMappingService.nombreCanonico(orig));
-        const key = clean.evento+'|'+clean.casa+'|'+clean.mercado+'|'+clean.seleccion;
-        if (!existing.has(key)) { this.allOdds.push(clean); existing.add(key); }
-      });
-      this.aplicarFiltros();
+    this.loadingOdds = true;
+    this.loadingError = '';
+    this.http.get<any[]>(`${environment.apiUrl}/api/history?porCasa=5000`).subscribe({
+      next: (data) => {
+        const existing = new Set(this.allOdds.map(o => o.evento+'|'+o.casa+'|'+o.mercado+'|'+o.seleccion));
+        (data || []).forEach(o => {
+          if (OddsService.esEventoVirtual(o.evento)) return;
+          const clean = this.pairProcessor.transformarOdd(o, (orig) => this.teamMappingService.nombreCanonico(orig));
+          const key = clean.evento+'|'+clean.casa+'|'+clean.mercado+'|'+clean.seleccion;
+          if (!existing.has(key)) { this.allOdds.push(clean); existing.add(key); }
+        });
+        this.aplicarFiltros();
+        this.loadingOdds = false;
+      },
+      error: (e) => {
+        this.loadingError = 'Error cargando datos del servidor';
+        this.loadingOdds = false;
+      }
     });
   }
 
@@ -352,13 +449,20 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   }
 
   cargarStatsSurebets() {
-    this.http.get<any[]>(`${environment.apiUrl}/api/surebets-active?minRoi=1.0`).subscribe(data => {
-      const surebets = data || [];
-      this.countSurebetsActivos = surebets.length;
-      if (surebets.length > 0) {
-        const rois = surebets.map(s => parseFloat(s.roi_porcentaje));
-        this.roiMaximoSurebets = Math.max(...rois);
-        this.roiPromedioSurebets = Math.round((rois.reduce((a, b) => a + b, 0) / rois.length) * 100) / 100;
+    this.loadingSurebets = true;
+    this.http.get<any[]>(`${environment.apiUrl}/api/surebets-active?minRoi=1.0`).subscribe({
+      next: (data) => {
+        const surebets = data || [];
+        this.countSurebetsActivos = surebets.length;
+        if (surebets.length > 0) {
+          const rois = surebets.map(s => parseFloat(s.roi_porcentaje));
+          this.roiMaximoSurebets = Math.max(...rois);
+          this.roiPromedioSurebets = Math.round((rois.reduce((a, b) => a + b, 0) / rois.length) * 100) / 100;
+        }
+        this.loadingSurebets = false;
+      },
+      error: () => {
+        this.loadingSurebets = false;
       }
     });
   }
@@ -385,6 +489,26 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
     const selected = Object.keys(this.selectedCasaSelections).filter(k => this.selectedCasaSelections[k]).map(k => ({ casa: k, sel: this.selectedCasaSelections[k] }));
     if (selected.length < 2) return;
     this.selectedOdd = { casaA: selected[0].casa, cuotaA: selected[0].sel.cuota, casaB: selected[1].casa, cuotaB: selected[1].sel.cuota, evento: this.selectedGroup.evento, mercado: this.selectedGroup.mercado, seleccion1: selected[0].sel.seleccion, seleccion2: selected[1].sel.seleccion };
+  }
+
+  get oddsPorCasa(): { nombre: string; count: number; pct: number }[] {
+    const mapa = new Map<string, number>();
+    for (const o of this.allOdds) mapa.set(o.casa, (mapa.get(o.casa) || 0) + 1);
+    const max = Math.max(...Array.from(mapa.values()), 1);
+    return Array.from(mapa.entries())
+      .map(([nombre, count]) => ({ nombre, count, pct: (count / max) * 100 }))
+      .sort((a, b) => b.count - a.count);
+  }
+
+  get topSurebets(): any[] {
+    return this.pairsPreLiveSurebets.slice(0, 5);
+  }
+
+  get houseStatuses(): { name: string; color: string; active: boolean }[] {
+    const activeHouses = new Set(this.allOdds.map(o => o.casa));
+    return Object.entries(this.houseColors).map(([name, color]) => ({
+      name, color, active: activeHouses.has(name)
+    }));
   }
 
   ngOnDestroy() {
