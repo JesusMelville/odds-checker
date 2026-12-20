@@ -83,7 +83,6 @@ services:
       - BACKEND_URL=http://backend:3000
       - RUSH_USER=${RUSH_USER}
       - RUSH_PASS=${RUSH_PASS}
-      - ODDSAPI_KEY=${ODDSAPI_KEY}
     volumes:
       - ./scraper/logs:/app/logs
       - ./scraper/scrapers:/app/scrapers
