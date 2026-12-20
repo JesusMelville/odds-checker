@@ -41,10 +41,10 @@ class TestNormalizeText:
 
 class TestCleanEvento:
     def test_basic(self):
-        assert clean_evento("Real Madrid vs Barcelona") == "barcelona __vs__ real madrid"
+        assert clean_evento("Real Madrid vs Barcelona") == "real madrid __vs__ barcelona"
 
     def test_with_tag(self):
-        assert clean_evento("Real Madrid vs Barcelona [F]") == "barcelona __vs__ real madrid__fem"
+        assert clean_evento("Real Madrid vs Barcelona [F]") == "real madrid __vs__ barcelona__fem"
 
     def test_abbreviations(self):
         result = clean_evento("R. Madrid vs Atl. Madrid")
@@ -56,8 +56,10 @@ class TestCleanEvento:
         assert "fc" not in result
         assert "cd" not in result
 
-    def test_vs_sorting(self):
-        assert clean_evento("Juventus vs Frosinone") == clean_evento("Frosinone vs Juventus")
+    def test_respeta_orden_local_visitante(self):
+        # Ida y vuelta son partidos distintos (ej. Ayr vs Morton / Morton vs Ayr)
+        assert clean_evento("Ayr vs Morton") != clean_evento("Morton vs Ayr")
+        assert clean_evento("Ayr vs. Morton") == clean_evento("Ayr vs Morton")
 
 
 class TestCleanMercado:
@@ -238,7 +240,9 @@ class TestEventosSimilares:
         assert eventos_similares("Real Madrid vs Barcelona", "Real Madrid vs Barcelona") is True
 
     def test_different_order(self):
-        assert eventos_similares("Real Madrid vs Barcelona", "Barcelona vs Real Madrid") is True
+        # Local/visitante invertido = otro partido (no deben cruzarse sus cuotas)
+        assert eventos_similares("Real Madrid vs Barcelona", "Barcelona vs Real Madrid") is False
+        assert eventos_similares("A vs B", "B vs A") is False
 
     def test_similar(self):
         assert eventos_similares("Real Madrid vs Barcelona", "Real Madrid - Barcelona") is True

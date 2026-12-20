@@ -56,7 +56,7 @@ describe('SurebetDetector', () => {
     expect(sb.stake_a).toBeGreaterThan(0);
     expect(sb.stake_b).toBeGreaterThan(0);
     expect(sb.stake_c).toBeGreaterThan(0);
-    expect(sb.evento_key).toBe('barcelona __vs__ real madrid');
+    expect(sb.evento_key).toBe('real madrid __vs__ barcelona');
     expect(sb.es_virtual).toBe(0);
   });
 

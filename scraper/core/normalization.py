@@ -94,7 +94,8 @@ def clean_evento(s: str) -> str:
     if len(parts) >= 2:
         t1 = clean_team(parts[0])
         t2 = clean_team(parts[1])
-        ev_key = ' __vs__ '.join(sorted([t1, t2]))
+        # Se respeta el orden local/visitante: "Ayr vs Morton" y "Morton vs Ayr" son partidos distintos
+        ev_key = f"{t1} __vs__ {t2}"
         return f"{ev_key}__{cat}" if cat else ev_key
     clean = clean_team(s)
     return f"{clean}__{cat}" if cat else clean
@@ -198,11 +199,19 @@ def levenshtein(a: str, b: str) -> int:
     return dp[m][n]
 
 
+def _invertir_clave_evento(k: str) -> str:
+    """'a __vs__ b__fem' -> 'b __vs__ a__fem'"""
+    m = re.match(r'^(.*?) __vs__ (.*?)(__[a-z0-9]+)?$', k or '')
+    return f"{m.group(2)} __vs__ {m.group(1)}{m.group(3) or ''}" if m else k
+
+
 def eventos_similares(ev1: str, ev2: str) -> bool:
     n1 = clean_evento(ev1)
     n2 = clean_evento(ev2)
     if n1 == n2:
         return True
+    if _invertir_clave_evento(n1) == n2:
+        return False  # mismos equipos con local/visitante invertido = otro partido
     dist = levenshtein(n1, n2)
     max_len = max(len(n1), len(n2))
     if max_len == 0:

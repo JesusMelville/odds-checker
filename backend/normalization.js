@@ -74,7 +74,9 @@ function cleanEvento(str) {
   if (parts.length >= 2) {
     const t1 = cleanTeam(parts[0]);
     const t2 = cleanTeam(parts[1]);
-    const evKey = [t1, t2].sort().join(' __vs__ ');
+    // Se respeta el orden local/visitante: "Ayr vs Morton" y "Morton vs Ayr" son partidos distintos
+    // (ida y vuelta). Ordenar los nombres cruzaba cuotas de partidos diferentes (falsos surebets).
+    const evKey = `${t1} __vs__ ${t2}`;
     return cat ? `${evKey}__${cat}` : evKey;
   }
   const clean = cleanTeam(str);
@@ -559,6 +561,12 @@ function levenshtein(a, b) {
   return dp[m][n];
 }
 
+// "a __vs__ b__fem" -> "b __vs__ a__fem"
+function invertirClaveEvento(k) {
+  const m = /^(.*?) __vs__ (.*?)(__[a-z0-9]+)?$/.exec(k || '');
+  return m ? `${m[2]} __vs__ ${m[1]}${m[3] || ''}` : k;
+}
+
 function eventosSimilares(ev1, ev2) {
   const cat1 = extractCategory(ev1);
   const cat2 = extractCategory(ev2);
@@ -567,6 +575,7 @@ function eventosSimilares(ev1, ev2) {
   const n1 = cleanEvento(ev1);
   const n2 = cleanEvento(ev2);
   if (n1 === n2) return true;
+  if (invertirClaveEvento(n1) === n2) return false; // mismos equipos con local/visitante invertido = otro partido
   const dist = levenshtein(n1, n2);
   const maxLen = Math.max(n1.length, n2.length);
   if (maxLen === 0) return false;

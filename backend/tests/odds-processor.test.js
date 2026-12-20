@@ -2,7 +2,7 @@ const { normalizarEvento, normalizarMercado, esSideA, esSideB, extraerLinea, cre
 
 describe('odds-processor helpers', () => {
   test('normalizarEvento strips accents and abbreviations', () => {
-    expect(normalizarEvento('R. Madrid vs FC Barcelona')).toBe('barcelona __vs__ r madrid');
+    expect(normalizarEvento('R. Madrid vs FC Barcelona')).toBe('r madrid __vs__ barcelona');
   });
 
   test('normalizarEvento removes [F] and [M] markers', () => {

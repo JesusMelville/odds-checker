@@ -7,9 +7,9 @@ def test_event_normalization_symmetry():
     d = SurebetDetector()
     k1 = d._normalizar_evento("Juventus vs Frosinone")
     k2 = d._normalizar_evento("Frosinone vs Juventus")
-    k3 = d._normalizar_evento("Frosinone Calcio vs Juventus FC")
-    assert k1 == k2
-    assert k1 == k3
+    k3 = d._normalizar_evento("Juventus FC vs Frosinone Calcio")
+    assert k1 == k3          # mismas variantes de nombre, mismo orden -> mismo partido
+    assert k1 != k2          # local/visitante invertido -> OTRO partido (ida y vuelta)
 
 def test_strict_cross_market_blocking():
     d = SurebetDetector()
@@ -57,7 +57,7 @@ def test_surebet_detection_across_peru_casas():
     })
     # Inkabet Menos 3.5 Tarjetas @ 2.90
     d.registrar_oportunidad({
-        "evento": "Juventus FC vs Frosinone Calcio",
+        "evento": "Frosinone Calcio vs Juventus FC",
         "casa": "Inkabet",
         "mercado": "Tarjetas - Mas/Menos",
         "seleccion": "Menos 3.5 tarjetas",
