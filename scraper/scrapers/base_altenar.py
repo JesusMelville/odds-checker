@@ -9,6 +9,7 @@ from config.proxy import get_requests_proxies
 from core.market_mapping import detectar, get_unidad
 from core.normalization import normalize_text
 import os, re, requests
+from urllib.parse import urlparse
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 from datetime import datetime, timezone
@@ -23,7 +24,12 @@ TEAM_TYPE_IDS = {
     '140', '141', '153', '154'
 }
 API_BASE = "https://sb2frontend-altenar2.biahosted.com/api/widget"
-HEADERS = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
+HEADERS = {
+    "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                   "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"),
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "es-PE,es;q=0.9",
+}
 
 # Whitelist: solo procesamos estos typeId (mercados confiables de Altenar)
 ALLOWED_TYPE_IDS = {
@@ -99,6 +105,7 @@ class AltenarScraper(APIScraper):
     def __init__(self):
         super().__init__()
         self.session.headers.update(HEADERS)
+        self.session.headers.update(self._origin_headers())
         self.session.max_redirects = 5
         adapter = HTTPAdapter(pool_connections=20, pool_maxsize=20, max_retries=Retry(total=2, backoff_factor=0.5))
         self.session.mount('https://', adapter)
@@ -106,6 +113,14 @@ class AltenarScraper(APIScraper):
         proxies = get_requests_proxies()
         if proxies:
             self.session.proxies.update(proxies)
+
+    def _origin_headers(self) -> dict:
+        """Origin/Referer de la web de la casa: sin ellos la API de Altenar responde 403 (Cloudflare)."""
+        p = urlparse(self.DEFAULT_URL)
+        if not p.scheme or not p.netloc:
+            return {}
+        origin = f"{p.scheme}://{p.netloc}"
+        return {"Origin": origin, "Referer": origin + "/"}
 
     def _norm(self, s: str) -> str:
         return normalize_text(s)
