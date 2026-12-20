@@ -6,22 +6,25 @@ __pycache__/
 *.pyc
 .DS_Store
 
-# Scraper
-scraper/tmp_*
-scraper/logs/
-scraper/*.log
-
-# Backend data
+# Datos locales (no versionar)
+redis-data/
+monitoring/grafana-data/
 backend/data/
 backend/data_new/
+*.db
+
+# Scraper
+scraper/logs/
+scraper/*.log
+scraper/*.lock
+
+# Scripts temporales / debug
+tmp/
+tmp_*
+check_*.py
+check_*.js
+login_at.py
 
 # IDE
 .vscode/
 .idea/
-
-# Temp / debug scripts
-tmp/
-check_*.py
-check_*.js
-login_at.py
-package-lock.json
