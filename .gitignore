@@ -27,4 +27,4 @@ login_at.py
 
 # IDE
 .vscode/
-.idea/
+.idea//package-lock.json
