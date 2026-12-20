@@ -67,7 +67,6 @@ defaults:
     betsson: 600
     bet365: 600
     meridianbet: 600
-    betwarriors: 600
     caliente: 600
     coolbet: 600
     tinbet: 600
@@ -211,12 +210,6 @@ casas:
     enabled: true
     integration: "meridianbetpe"
     url: "https://meridianbet.pe/"
-
-  BetWarriors:
-    type: "altenar"
-    enabled: true
-    integration: "betwarriorpe"
-    url: "https://betwarrior.pe/"
 
   Caliente:
     type: "playwright"

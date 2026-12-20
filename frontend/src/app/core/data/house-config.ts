@@ -20,7 +20,6 @@ export const HOUSES: HouseConfig[] = [
   { id: 'tinbet', name: 'Tinbet', color: '#22d3ee', active: true },
   { id: 'bet365', name: 'Bet365', color: '#0ea5e9', active: true },
   { id: 'coolbet', name: 'Coolbet', color: '#a855f7', active: true },
-  { id: 'betwarriors', name: 'BetWarriors', color: '#84cc16', active: true },
 ];
 
 export const HOUSE_COLORS: Record<string, string> = Object.fromEntries(

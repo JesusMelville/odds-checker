@@ -58,9 +58,6 @@ URLS = {
     "Meridianbet": {
         "Futbol": "https://meridianbet.pe/es/apuestas/futbol"
     },
-    "BetWarriors": {
-        "Futbol": "https://betwarrior.pe/"
-    },
     "Caliente": {
         "Futbol": "https://sports.caliente.pe/es"
     },

@@ -28,7 +28,6 @@ MODULE_TO_CASA = {
     'scrapers.scraper_betsson': 'Betsson',
     'scrapers.scraper_bet365': 'Bet365',
     'scrapers.scraper_meridianbet': 'Meridianbet',
-    'scrapers.scraper_betwarriors': 'BetWarriors',
     'scrapers.scraper_caliente': 'Caliente',
     'scrapers.scraper_coolbet': 'Coolbet',
 }

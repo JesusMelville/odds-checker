@@ -1,6 +1,6 @@
 """
 AltenarScraper refactorizado usando BaseScraper.
-Casas: OlimpoBet, DoradoBet, RushBet, Atlantic, Inkabet, Betsson, Meridianbet, BetWarriors, Caliente, Coolbet, Tinbet
+Casas: OlimpoBet, DoradoBet, RushBet, Atlantic, Inkabet, Betsson, Meridianbet, Caliente, Coolbet, Tinbet
 """
 from scrapers.base_scraper import APIScraper
 from utils.utils import enviar_oportunidades_batch
@@ -547,12 +547,6 @@ class MeridianbetScraper(AltenarScraper):
     DEFAULT_URL = "https://meridianbet.pe/"
 
 
-class BetWarriorsScraper(AltenarScraper):
-    CASA = "BetWarriors"
-    INTEGRATION = "betwarriorpe"
-    DEFAULT_URL = "https://betwarrior.pe/"
-
-
 class CalienteScraper(AltenarScraper):
     CASA = "Caliente"
     INTEGRATION = "calientepe"
@@ -583,7 +577,6 @@ def main():
         "inkabet": InkabetScraper,
         "betsson": BetssonScraper,
         "meridian": MeridianbetScraper,
-        "betwarriors": BetWarriorsScraper,
         "caliente": CalienteScraper,
         "coolbet": CoolbetScraper,
         "tinbet": TinbetScraper,
