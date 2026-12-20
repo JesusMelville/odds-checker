@@ -9,4 +9,5 @@ class AtlanticScraper(AltenarScraper):
 
 if __name__ == "__main__":
     s = AtlanticScraper()
-    s.ejecutar_scraping()
+    # codigo de salida 1 si no se obtuvo ninguna cuota (para que production.py lo marque como fallo)
+    raise SystemExit(0 if s.ejecutar_scraping() else 1)

@@ -147,6 +147,10 @@ class AltenarScraper(APIScraper):
             r = self.session.get(url, timeout=15)
             if r.status_code == 200:
                 return r.json()
+            bloqueo = "no-js ie6 oldie" in r.text or "cloudflare" in r.text.lower()
+            motivo = "bloqueo de Cloudflare" if bloqueo else "respuesta inesperada"
+            print(f"[{self.CASA}] GetEvents HTTP {r.status_code} ({motivo}), "
+                  f"integracion={self.INTEGRATION}")
         except Exception as e:
             print(f"[{self.CASA}] Error fetching GetEvents: {e}")
         return {}
@@ -496,6 +500,8 @@ class AltenarScraper(APIScraper):
         odds = self.scrape()
         if odds:
             enviar_oportunidades_batch(odds)
+        else:
+            print(f"[{self.CASA}] 0 cuotas obtenidas: nada que enviar")
         return len(odds)
 
     def ejecutar_scraping(self) -> int:
