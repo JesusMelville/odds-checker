@@ -1,4 +1,4 @@
-import unicodedata, re, json, time, os
+import re, json, time, os
 from datetime import datetime
 
 try:
@@ -15,6 +15,7 @@ from utils.utils import enviar_oportunidad
 from core.market_mapping import detectar, get_unidad
 from config.proxy import get_proxy
 from config.human_behavior import random_delay
+from scrapers.base_scraper import BaseScraper
 
 URL = "https://www.bet365.pe/"
 URL_MOBILE = "https://mobile.bet365.pe/"
@@ -40,25 +41,27 @@ SIDE_OVER = re.compile(r'\b(over|m[aá]s)', re.IGNORECASE)
 SIDE_UNDER = re.compile(r'\b(under|menos)', re.IGNORECASE)
 
 
-def _normalize(s):
-    n = unicodedata.normalize("NFD", s.lower())
-    return n.encode("ascii", "ignore").decode("ascii")
+from core.normalization import normalize_text
 
 
 def _detectar_mercado(name):
     res = detectar(name, casa="Bet365")
     if res:
         return res[0]
-    norm = _normalize(name)
+    norm = normalize_text(name)
     for key, canonical in MARKET_MAP.items():
-        if _normalize(key) in norm:
+        if normalize_text(key) in norm:
             return canonical
     return None
 
 
-class Bet365Scraper:
+class Bet365Scraper(BaseScraper):
+    CASA = "Bet365"
+
     def __init__(self):
+        super().__init__()
         self._captured = []
+        self._odds = []
 
     def _on_response(self, response):
         url = response.url.lower()
@@ -163,6 +166,7 @@ class Bet365Scraper:
 
         p = sync_playwright().__enter__()
         self._captured = []
+        self._odds = []
 
         proxy_cfg = get_proxy()
         browser = p.chromium.launch(
@@ -262,7 +266,14 @@ class Bet365Scraper:
             pass
 
         print(f"Cuotas enviadas: {total}")
-        return total
+        return self._odds
+
+    def scrape(self):
+        """Interfaz BaseScraper: retorna la lista de odds recopilada."""
+        return self.ejecutar_scraping()
+
+    def ejecutar_scraping_optimizado(self):
+        return self.execute()
 
     def _process_response(self, data):
         total = 0
@@ -328,6 +339,7 @@ class Bet365Scraper:
                             "cuota": sel["odds"],
                             "seleccion": sel["name"],
                         }
+                        self._odds.append(d)
                         enviar_oportunidad(d)
                         total += 1
 
@@ -395,7 +407,7 @@ class Bet365Scraper:
                 ctx = data["_ctx"]
                 mercado = "1X2"
                 for k, v in MARKET_MAP.items():
-                    if _normalize(k) in _normalize(ctx):
+                    if normalize_text(k) in normalize_text(ctx):
                         mercado = v
                         break
 
@@ -409,6 +421,7 @@ class Bet365Scraper:
                             "cuota": odds_val,
                             "seleccion": f"Opcion {odds_list.index(odds_val)+1}",
                         }
+                        self._odds.append(d)
                         enviar_oportunidad(d)
                         total += 1
 
@@ -417,10 +430,8 @@ class Bet365Scraper:
 
         return total
 
-    def ejecutar_scraping_optimizado(self):
-        return self.ejecutar_scraping()
-
 
 if __name__ == "__main__":
     s = Bet365Scraper()
-    s.ejecutar_scraping()
+    odds = s.scrape()
+    print(f"Total: {len(odds)}")

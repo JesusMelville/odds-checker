@@ -61,34 +61,37 @@ export class OddsService {
       this.oddsSubject.next(filtrados.slice(-1000));
     });
 
-    // Escuchamos las oportunidades que envía el backend
-    this.socket.on('new-opportunity', (data) => {
-      if (OddsService.esEventoVirtual(data.evento)) return;
-
-      const currentOdds = this.oddsSubject.value;
-
-      // EVITAR DUPLICADOS: Si mismo evento+casa+mercado+seleccion, actualizar
-      const index = currentOdds.findIndex(o => o.evento === data.evento && o.casa === data.casa && o.mercado === data.mercado && o.seleccion === data.seleccion);
-      
-      let updatedOdds;
-      if (index !== -1) {
-        updatedOdds = [...currentOdds];
-        updatedOdds[index] = data;
-      } else {
-        updatedOdds = [data, ...currentOdds].slice(0, 50000);
-      }
-
-      this.oddsSubject.next(updatedOdds);
+    // Cargar surebets iniciales del backend al conectar
+    this.socket.on('initial-surebets', (data: any[]) => {
+      const filtrados = this._filtrarVirtuales(data || []);
+      this.surebetsSubject.next(filtrados);
     });
 
-    // Escuchar surebets detectados por el detector Python
+    // Limpiar y recargar cuando inicia un nuevo ciclo
+    this.socket.on('cycle-started', () => {
+      this.cargarSurebetsActivos();
+    });
+
+    // Escuchamos las oportunidades que envía el backend
+    // Solo notificamos que hay datos nuevos — el dashboard llama loadProcessed()
+    this.socket.on('new-opportunity', () => {
+      this.oddsSubject.next(this.oddsSubject.value);
+    });
+
+    // Batch update notification
+    this.socket.on('batch-updated', () => {
+      this.oddsSubject.next(this.oddsSubject.value);
+    });
+
+    // Escuchar surebets detectados
     this.socket.on('new-surebet', (data) => {
-      if (OddsService.esEventoVirtual(data.evento) || OddsService.esEventoVirtual(data.evento_key)) return;
+      if (!data) return;
+      data.es_virtual = data.es_virtual != null ? data.es_virtual : (OddsService.esEventoVirtual(data.evento) ? 1 : 0);
 
       const current = this.surebetsSubject.value;
-      const pk = `${data.evento_key}|${data.mercado}|${data.casa_a}|${data.seleccion_a}|${data.casa_b}|${data.seleccion_b}`;
+      const pk = data.pair_key || `${data.evento_key}|${data.mercado}|${data.casa_a}|${data.seleccion_a}|${data.casa_b}|${data.seleccion_b}`;
       const existe = current.find(s => {
-        const sk = `${s.evento_key}|${s.mercado}|${s.casa_a}|${s.seleccion_a}|${s.casa_b}|${s.seleccion_b}`;
+        const sk = s.pair_key || `${s.evento_key}|${s.mercado}|${s.casa_a}|${s.seleccion_a}|${s.casa_b}|${s.seleccion_b}`;
         return sk === pk;
       });
       if (!existe) {
@@ -105,16 +108,53 @@ export class OddsService {
     });
 
     this.socket.on('surebet-updated', (data: any) => {
-      if (OddsService.esEventoVirtual(data.evento) || OddsService.esEventoVirtual(data.evento_key)) return;
+      if (!data) return;
+      data.es_virtual = data.es_virtual != null ? data.es_virtual : (OddsService.esEventoVirtual(data.evento) ? 1 : 0);
       const current = this.surebetsSubject.value;
-      const pk = `${data.evento_key}|${data.mercado}|${data.casa_a}|${data.seleccion_a}|${data.casa_b}|${data.seleccion_b}`;
+      const pk = data.pair_key || `${data.evento_key}|${data.mercado}|${data.casa_a}|${data.seleccion_a}|${data.casa_b}|${data.seleccion_b}`;
       const idx = current.findIndex(s => {
-        const sk = `${s.evento_key}|${s.mercado}|${s.casa_a}|${s.seleccion_a}|${s.casa_b}|${s.seleccion_b}`;
+        const sk = s.pair_key || `${s.evento_key}|${s.mercado}|${s.casa_a}|${s.seleccion_a}|${s.casa_b}|${s.seleccion_b}`;
         return sk === pk;
       });
       if (idx !== -1) {
         current[idx] = data;
         this.surebetsSubject.next([...current]);
+      }
+    });
+
+    // Escuchar remocion de surebets cuando una cuota baja o expira
+    this.socket.on('surebet-removed', (data: any) => {
+      if (!data) return;
+      const current = this.surebetsSubject.value;
+      const filtered = current.filter(s => {
+        const sk = s.pair_key || `${s.evento_key}|${s.mercado}|${s.casa_a}|${s.seleccion_a}|${s.casa_b}|${s.seleccion_b}`;
+        if (data.pair_key && sk === data.pair_key) return false;
+        if (data.evento && data.mercado && s.evento === data.evento && s.mercado === data.mercado) return false;
+        return true;
+      });
+      if (filtered.length !== current.length) {
+        this.surebetsSubject.next(filtered);
+      }
+    });
+
+    // Escuchar expiracion periódica
+    this.socket.on('surebets-expired', () => {
+      const now = Date.now();
+      const current = this.surebetsSubject.value;
+      const filtered = current.filter(s => {
+        if (!s.timestamp) return true;
+        let tsStr = String(s.timestamp).trim();
+        if (!tsStr.includes('T') && !tsStr.endsWith('Z')) tsStr = tsStr.replace(' ', 'T') + 'Z';
+        else if (!tsStr.endsWith('Z') && !tsStr.includes('+') && !tsStr.includes('-')) tsStr = tsStr + 'Z';
+        const ts = new Date(tsStr).getTime();
+        if (isNaN(ts)) return true;
+        const age = now - ts;
+        const isLive = s.es_pre_live === 0 || s.es_pre_live === false;
+        const maxAge = isLive ? 45000 : 8 * 60 * 1000;
+        return age < maxAge;
+      });
+      if (filtered.length !== current.length) {
+        this.surebetsSubject.next(filtered);
       }
     });
 
@@ -129,19 +169,27 @@ export class OddsService {
     const t = texto.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     const patrones = [
       /\be[- ]?football\b/, /\be[- ]?soccer\b/, /\be[- ]?basketball\b/, /\be[- ]?tennis\b/,
-      /\be[- ]?sports?\b/, /\besports?\b/, /\bsimulac/i, /\bvirtual/i,
-      /\bfifa\b.*\b(?:cup|league|championship|battle|match|game)\b/,
-      /\bpes\b.*\b(?:cup|league|championship|battle|match|game)\b/,
+      /\be[- ]?sports?\b/, /\besports?\b/, /\bsimulac/i, /\bvirtual\b/i, /\bgt sports\b/i,
+      /\bfifa\b/i, /\bpes\b/i, /\bvolta\b/i, /\bcyber\b/i, /\be-league\b/i,
+      /\([a-z0-9_]{3,}\)/i, // Player nickname in parentheses e.g. Juventus (Nightxx)
     ];
     return patrones.some(p => p.test(t));
   }
 
   private _filtrarVirtuales(lista: any[]): any[] {
     if (!lista || !lista.length) return lista;
-    return lista.filter(item => {
-      if (item.evento && OddsService.esEventoVirtual(item.evento)) return false;
-      if (item.evento_key && OddsService.esEventoVirtual(item.evento_key)) return false;
-      return true;
+    return lista.map(item => {
+      item.es_virtual = item.es_virtual != null ? item.es_virtual : (OddsService.esEventoVirtual(item.evento) ? 1 : 0);
+      return item;
+    });
+  }
+
+  cargarSurebetsActivos() {
+    this.http.get<any[]>(`${environment.apiUrl}/api/surebets-active?minRoi=-20.0&tipo=todos`).subscribe({
+      next: (data) => {
+        this.surebetsSubject.next(this._filtrarVirtuales(data || []));
+      },
+      error: () => {}
     });
   }
 

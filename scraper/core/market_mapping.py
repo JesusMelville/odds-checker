@@ -41,6 +41,7 @@ def _normalize(text: str) -> str:
     n = re.sub(r"[\u0300-\u036f]", "", n)
     n = n.replace("\u00aa", "a")  # feminine ordinal (ª) -> a
     n = n.replace("\u00ba", "o")  # masculine ordinal (º) -> o
+    n = re.sub(r"[-_/]+", " ", n)
     n = re.sub(r"\s+", " ", n).strip()
     return n
 
@@ -90,13 +91,45 @@ def detectar(raw_name: str, casa: str = "") -> tuple | None:
                     return None
 
     # 2. General variants (already sorted longest-first)
-    for variante, (canonico, unidad) in VARIANTES_SORTED:
-        if len(variante) < best_len:
-            break
-        if _word_match(variante, n) or _word_match(variante, n_clean):
-            if canonico not in BLOCKED_CANONICAL:
-                return (canonico, unidad)
-            return None
+    if not best:
+        for variante, (canonico, unidad) in VARIANTES_SORTED:
+            if _word_match(variante, n) or _word_match(variante, n_clean):
+                if canonico not in BLOCKED_CANONICAL:
+                    best = (canonico, unidad)
+                    break
+                return None
+
+    # Structural half qualifiers fallback (never map half to full match, prioritize specific units)
+    if best:
+        canon_name, canon_unit = best
+        if canon_name in ("Tarjetas - Mas/Menos", "Tarjetas 1er Tiempo - Mas/Menos", "Tarjetas 2do Tiempo - Mas/Menos") or "tarjeta" in n or "card" in n:
+            if re.search(r'\b(1er tiempo|1er t|1ra mitad|1a mitad|primer tiempo|1st half|first half)\b', n):
+                best = ("Tarjetas 1er Tiempo - Mas/Menos", "tarjetas")
+            elif re.search(r'\b(2do tiempo|2do t|2da mitad|2a mitad|segundo tiempo|2nd half|second half)\b', n):
+                best = ("Tarjetas 2do Tiempo - Mas/Menos", "tarjetas")
+            else:
+                best = ("Tarjetas - Mas/Menos", "tarjetas")
+        elif canon_name in ("Tiros de Esquina - Mas/Menos", "Tiros de Esquina 1er Tiempo - Mas/Menos", "Tiros de Esquina 2do Tiempo - Mas/Menos") or "esquina" in n or "corner" in n:
+            if re.search(r'\b(1er tiempo|1er t|1ra mitad|1a mitad|primer tiempo|1st half|first half)\b', n):
+                best = ("Tiros de Esquina 1er Tiempo - Mas/Menos", "córners")
+            elif re.search(r'\b(2do tiempo|2do t|2da mitad|2a mitad|segundo tiempo|2nd half|second half)\b', n):
+                best = ("Tiros de Esquina 2do Tiempo - Mas/Menos", "córners")
+            else:
+                best = ("Tiros de Esquina - Mas/Menos", "córners")
+        elif canon_name in ("Apuesta Sin Empate", "1er Tiempo - Apuesta Sin Empate", "2do Tiempo - Apuesta Sin Empate") or "empate" in n or "dnb" in n:
+            if re.search(r'\b(1er tiempo|1er t|1ra mitad|1a mitad|primer tiempo|1st half|first half)\b', n):
+                best = ("1er Tiempo - Apuesta Sin Empate", "")
+            elif re.search(r'\b(2do tiempo|2do t|2da mitad|2a mitad|segundo tiempo|2nd half|second half)\b', n):
+                best = ("2do Tiempo - Apuesta Sin Empate", "")
+            else:
+                best = ("Apuesta Sin Empate", "")
+        elif canon_name in ("Goles - Mas/Menos", "Goles 1er Tiempo - Mas/Menos", "Goles 2do Tiempo - Mas/Menos", "1er Tiempo - Goles Mas/Menos", "2do Tiempo - Goles Mas/Menos") or "goles" in n or "gol" in n:
+            if re.search(r'\b(1er tiempo|1er t|1ra mitad|1a mitad|primer tiempo|1st half|first half)\b', n):
+                best = ("Goles 1er Tiempo - Mas/Menos", "goles")
+            elif re.search(r'\b(2do tiempo|2do t|2da mitad|2a mitad|segundo tiempo|2nd half|second half)\b', n):
+                best = ("Goles 2do Tiempo - Mas/Menos", "goles")
+            else:
+                best = ("Goles - Mas/Menos", "goles")
 
     return best
 

@@ -1,11 +1,24 @@
 const https = require('https');
 
-const API_FOOTBALL_KEY = process.env.API_FOOTBALL_KEY || 'ab73db094e52c9d43e9a42df6296a421';
+const API_FOOTBALL_KEY = process.env.API_FOOTBALL_KEY;
 const API_BASE = 'https://v3.football.api-sports.io';
 
 const cache = new Map();
 const CACHE_TTL = 30 * 60 * 1000;
+const CACHE_MAX_SIZE = 500;
 const apiStats = { total: 0, cached: 0, fresh: 0, errors: 0, byEndpoint: {} };
+
+function cacheEvict() {
+  if (cache.size <= CACHE_MAX_SIZE) return;
+  const now = Date.now();
+  for (const [key, val] of cache) {
+    if (now - val.ts > CACHE_TTL) cache.delete(key);
+  }
+  if (cache.size > CACHE_MAX_SIZE) {
+    const keys = [...cache.keys()];
+    for (let i = 0; i < cache.size - CACHE_MAX_SIZE; i++) cache.delete(keys[i]);
+  }
+}
 
 function apiGet(endpoint, params) {
   const key = endpoint + JSON.stringify(params);
@@ -33,6 +46,7 @@ function apiGet(endpoint, params) {
           }
           const data = json.response || [];
           apiStats.fresh++;
+          cacheEvict();
           cache.set(key, { data, ts: Date.now() });
           resolve(data);
         } catch (e) { apiStats.errors++; resolve([]); }
@@ -128,20 +142,25 @@ function goalsForAgainst(matches, teamId) {
 
 async function statForAgainst(matches, teamId, statType) {
   const forVals = [], againstVals = [];
-  for (const m of matches.slice(0, 8)) {
+  const sliced = matches.slice(0, 8);
+  const statPromises = sliced.map(async (m) => {
     const fixtureId = m.fixture.id;
     const homeId = m.teams.home.id;
     const awayId = m.teams.away.id;
     const opponentId = homeId === teamId ? awayId : homeId;
-
     const stats = await apiGet('/fixtures/statistics', { fixture: fixtureId });
-    if (!stats || stats.length < 2) continue;
-
-    const vFor = extractStat(stats, teamId, statType);
-    const vAgainst = extractStat(stats, opponentId, statType);
-    if (vFor === 0 && vAgainst === 0) continue;
-    forVals.push(vFor);
-    againstVals.push(vAgainst);
+    if (!stats || stats.length < 2) return null;
+    return {
+      f: extractStat(stats, teamId, statType),
+      a: extractStat(stats, opponentId, statType)
+    };
+  });
+  const results = await Promise.all(statPromises);
+  for (const r of results) {
+    if (!r) continue;
+    if (r.f === 0 && r.a === 0) continue;
+    forVals.push(r.f);
+    againstVals.push(r.a);
   }
 
   const defaults = {
@@ -192,15 +211,20 @@ async function buildFeatures(team1Id, team2Id) {
     { key: 'offsides', stat: 'Offsides' }
   ];
 
-  for (const s of statsToLoad) {
-    const r1 = await statForAgainst(last1, team1Id, s.stat);
-    const r2 = await statForAgainst(last2, team2Id, s.stat);
-    const h1 = await statForAgainst(h2h, team1Id, s.stat);
-    const h2 = await statForAgainst(h2h, team2Id, s.stat);
-    f[`team1_${s.key}_for`] = 0.6 * r1.f + 0.4 * h1.f;
-    f[`team1_${s.key}_against`] = 0.6 * r1.a + 0.4 * h1.a;
-    f[`team2_${s.key}_for`] = 0.6 * r2.f + 0.4 * h2.f;
-    f[`team2_${s.key}_against`] = 0.6 * r2.a + 0.4 * h2.a;
+  const statResults = await Promise.all(statsToLoad.map(async (s) => {
+    const [r1, r2, h1, h2] = await Promise.all([
+      statForAgainst(last1, team1Id, s.stat),
+      statForAgainst(last2, team2Id, s.stat),
+      statForAgainst(h2h, team1Id, s.stat),
+      statForAgainst(h2h, team2Id, s.stat)
+    ]);
+    return { key: s.key, r1, r2, h1, h2 };
+  }));
+  for (const { key, r1, r2, h1, h2 } of statResults) {
+    f[`team1_${key}_for`] = 0.6 * r1.f + 0.4 * h1.f;
+    f[`team1_${key}_against`] = 0.6 * r1.a + 0.4 * h1.a;
+    f[`team2_${key}_for`] = 0.6 * r2.f + 0.4 * h2.f;
+    f[`team2_${key}_against`] = 0.6 * r2.a + 0.4 * h2.a;
   }
 
   return f;
@@ -210,25 +234,29 @@ async function getTopPlayers(teamId, seasons, teamExpectedGoals, topN = 5) {
   const playerStats = {};
   let totalTeamGoals = 0;
 
+  const pagePromises = [];
   for (const season of seasons) {
     for (let page = 1; page <= 5; page++) {
-      const pageData = await apiGet('/players', { team: teamId, season, page });
-      if (!pageData || !pageData.length) break;
+      pagePromises.push(apiGet('/players', { team: teamId, season, page }));
+    }
+  }
+  const allPages = await Promise.all(pagePromises);
 
-      for (const p of pageData) {
-        const pid = p.player.id;
-        if (!playerStats[pid]) {
-          playerStats[pid] = { nombre: p.player.name, apariciones: 0, goles: 0, remates: 0, remates_a_puerta: 0 };
-        }
-        for (const stat of (p.statistics || [])) {
-          if (stat.team && stat.team.id === teamId) {
-            playerStats[pid].apariciones += (stat.games || {}).appearences || 0;
-            playerStats[pid].goles += (stat.goals || {}).total || 0;
-            playerStats[pid].remates += (stat.shots || {}).total || 0;
-            playerStats[pid].remates_a_puerta += (stat.shots || {}).on || 0;
-            totalTeamGoals += (stat.goals || {}).total || 0;
+  for (const pageData of allPages) {
+    if (!pageData || !pageData.length) continue;
+    for (const p of pageData) {
+      const pid = p.player.id;
+      if (!playerStats[pid]) {
+        playerStats[pid] = { nombre: p.player.name, apariciones: 0, goles: 0, remates: 0, remates_a_puerta: 0 };
+      }
+      for (const stat of (p.statistics || [])) {
+        if (stat.team && stat.team.id === teamId) {
+          playerStats[pid].apariciones += (stat.games || {}).appearences || 0;
+          playerStats[pid].goles += (stat.goals || {}).total || 0;
+          playerStats[pid].remates += (stat.shots || {}).total || 0;
+          playerStats[pid].remates_a_puerta += (stat.shots || {}).on || 0;
+          totalTeamGoals += (stat.goals || {}).total || 0;
           }
-        }
       }
     }
   }

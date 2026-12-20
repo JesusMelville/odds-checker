@@ -1,4 +1,4 @@
-import unicodedata, re, json, time, os
+import re, json, time, os
 from datetime import datetime
 
 try:
@@ -6,7 +6,7 @@ try:
 except ImportError:
     sync_playwright = None
 
-from utils.utils import enviar_oportunidad
+from utils.utils import enviar_oportunidad, enviar_oportunidades_batch
 from core.market_mapping import detectar, get_unidad
 from config.proxy import get_proxy
 from config.stealth import create_stealth_context
@@ -38,18 +38,16 @@ MARKET_MAP = {
 API_KEYWORDS = ['featured-matches', 'bet-boost', 'event', 'match', 'market', 'sport', 'football', 'futbol', 'live', 'upcoming', 'coupon', 'standard/top', 'live/top', 'position-header']
 
 
-def _normalize(s):
-    n = unicodedata.normalize("NFD", s.lower())
-    return n.encode("ascii", "ignore").decode("ascii")
+from core.normalization import normalize_text
 
 
 def _detectar_mercado(name):
     res = detectar(name, casa="Meridianbet")
     if res:
         return res[0]
-    norm = _normalize(name)
+    norm = normalize_text(name)
     for key, canonical in MARKET_MAP.items():
-        if _normalize(key) in norm:
+        if normalize_text(key) in norm:
             return canonical
     return None
 
@@ -212,7 +210,7 @@ class MeridianbetScraper:
             mkt_name = mkt.get("name", "")
 
         mercado = _detectar_mercado(str(mkt_name))
-        if not mercado or mercado in ("1X2", "Doble Oportunidad"):
+        if not mercado or mercado == "Doble Oportunidad":
             return 0
 
         odds_list = []
@@ -231,10 +229,14 @@ class MeridianbetScraper:
                     odds = float(odds)
                 except (ValueError, TypeError):
                     continue
-            if 1.01 <= odds <= 100.0:
+            if mercado == "1X2":
+                odds_list.append({"name": str(sel_name), "odds": odds, "is_1x2": True})
+            elif 1.01 <= odds <= 100.0:
                 odds_list.append({"name": str(sel_name), "odds": odds})
 
-        if len(odds_list) >= 2:
+        if mercado == "1X2" and len(odds_list) >= 3:
+            total += self._send_odds_1x2(full_name, league_name, odds_list)
+        elif len(odds_list) >= 2:
             total += self._send_odds(full_name, league_name, mercado, odds_list)
         return total
 
@@ -257,7 +259,7 @@ class MeridianbetScraper:
 
                 mkt_name = grp.get("name", "")
                 mercado = _detectar_mercado(str(mkt_name))
-                if not mercado or mercado in ("1X2", "Doble Oportunidad"):
+                if not mercado or mercado == "Doble Oportunidad":
                     continue
 
                 line = grp.get("overUnder", grp.get("handicap", None))
@@ -277,10 +279,14 @@ class MeridianbetScraper:
                         continue
                     if line and mercado in ("Goles - Mas/Menos", "Tiros de Esquina - Mas/Menos"):
                         sel_name = f"{'Mas' if 'over' in sel_name.lower() or sel_name == '1' else 'Menos'} de {line}"
-                    if 1.01 <= odds <= 100.0:
+                    if mercado == "1X2":
+                        odds_list.append({"name": str(sel_name), "odds": odds, "is_1x2": True})
+                    elif 1.01 <= odds <= 100.0:
                         odds_list.append({"name": str(sel_name), "odds": odds})
 
-                if len(odds_list) >= 2:
+                if mercado == "1X2" and len(odds_list) >= 3:
+                    total += self._send_odds_1x2(full_name, league_name, odds_list)
+                elif len(odds_list) >= 2:
                     total += self._send_odds(full_name, league_name, mercado, odds_list)
 
         return total
@@ -309,7 +315,7 @@ class MeridianbetScraper:
                     mkt_name = sel[0].get("marketName", "")
 
             mercado = _detectar_mercado(str(mkt_name))
-            if not mercado or mercado in ("1X2", "Doble Oportunidad"):
+            if not mercado or mercado == "Doble Oportunidad":
                 continue
 
             selections = mkt.get("selections", [])
@@ -326,7 +332,9 @@ class MeridianbetScraper:
                     odds = float(odds)
                 except (ValueError, TypeError):
                     continue
-                if 1.01 <= odds <= 100.0:
+                if mercado == "1X2":
+                    odds_list.append({"name": str(sel_name), "odds": odds, "is_1x2": True})
+                elif 1.01 <= odds <= 100.0:
                     if sel_name == "1":
                         sel_name = full_name.split(" vs ")[0]
                     elif sel_name == "2":
@@ -335,13 +343,16 @@ class MeridianbetScraper:
                         sel_name = "Empate"
                     odds_list.append({"name": str(sel_name), "odds": odds})
 
-            if len(odds_list) >= 2:
+            if mercado == "1X2" and len(odds_list) >= 3:
+                total += self._send_odds_1x2(full_name, league_name, odds_list)
+            elif len(odds_list) >= 2:
                 total += self._send_odds(full_name, league_name, mercado, odds_list)
 
         return total
 
     def _send_odds(self, full_name, league_name, mercado, odds_list):
         total = 0
+        batch = []
         base = {
             "deporte": "Futbol",
             "casa": "Meridianbet",
@@ -360,76 +371,103 @@ class MeridianbetScraper:
                 "cuota": sel["odds"],
                 "seleccion": sel["name"],
             }
-            enviar_oportunidad(d)
+            batch.append(d)
             total += 1
+        if batch: enviar_oportunidades_batch(batch)
+        return total
+
+    def _send_odds_1x2(self, full_name, league_name, odds_list):
+        parts = full_name.split(" vs ")
+        p1 = parts[0].strip() if len(parts) > 0 else ""
+        p2 = parts[1].strip() if len(parts) > 1 else ""
+        base = {
+            "deporte": "Futbol",
+            "casa": "Meridianbet",
+            "liga": str(league_name),
+            "fecha_hora": "",
+            "es_pre_live": True,
+            "url_completa": URL,
+            "timestamp": datetime.now().isoformat(),
+        }
+        sel_map = {}
+        for sel in odds_list:
+            name = sel["name"]
+            odds = sel["odds"]
+            if odds < 1.01:
+                continue
+            nl = name.lower().strip()
+            if nl in ("1", "home", "ganador local", "gana local") or (p1 and normalize_text(nl) == normalize_text(p1)):
+                sel_map["LOCAL"] = {"cuota": odds, "seleccion": p1 or "Local"}
+            elif nl in ("x", "draw", "empate"):
+                sel_map["EMPATE"] = {"cuota": odds, "seleccion": "Empate"}
+            elif nl in ("2", "away", "ganador visitante", "gana visitante") or (p2 and normalize_text(nl) == normalize_text(p2)):
+                sel_map["VISITANTE"] = {"cuota": odds, "seleccion": p2 or "Visitante"}
+        if len(sel_map) < 3 and len(odds_list) >= 3:
+            sorted_sels = sorted(odds_list, key=lambda x: x["odds"], reverse=True)
+            if "LOCAL" not in sel_map:
+                sel_map["LOCAL"] = {"cuota": sorted_sels[0]["odds"], "seleccion": p1 or "Local"}
+            if "EMPATE" not in sel_map:
+                sel_map["EMPATE"] = {"cuota": sorted_sels[1]["odds"], "seleccion": "Empate"}
+            if "VISITANTE" not in sel_map:
+                sel_map["VISITANTE"] = {"cuota": sorted_sels[2]["odds"], "seleccion": p2 or "Visitante"}
+        if len(sel_map) < 3:
+            return 0
+        total = 0
+        batch = []
+        for key, info in sel_map.items():
+            d = {
+                **base,
+                "evento": full_name,
+                "mercado": "1X2",
+                "tipo_mercado": "1X2",
+                "cuota": info["cuota"],
+                "seleccion": info["seleccion"],
+            }
+            batch.append(d)
+            total += 1
+            print(f"  {full_name[:40]:40s} {'1X2':30s} {info['seleccion'][:20]:20s} {info['cuota']:.2f}")
+        if batch: enviar_oportunidades_batch(batch)
         return total
 
     def _extract_from_dom(self, page):
         total = 0
+        batch = []
         try:
             js = """
             () => {
                 const events = [];
-                const gameEls = document.querySelectorAll('c-item-game, [class*=item-game]');
-                gameEls.forEach(gameEl => {
-                    const text = gameEl.textContent || '';
-                    if (text.length < 10) return;
+                document.querySelectorAll('.c-event, [class*="c-event--"]').forEach(el => {
+                    const text = el.innerText || '';
+                    const lines = text.split('\\n').map(l => l.trim()).filter(Boolean);
+                    if (lines.length < 5) return;
 
-                    const odds = [];
-                    gameEl.querySelectorAll('.c-selection__value, [class*=selection__value]').forEach(el => {
-                        const val = parseFloat(el.textContent.trim());
-                        if (!isNaN(val) && val > 1.0 && val < 100) odds.push(val);
-                    });
-
-                    let teams = '';
-                    const teamEls = gameEl.querySelectorAll('[class*=team-name], [class*=participant]');
-                    if (teamEls.length >= 2) {
-                        teams = teamEls[0].textContent.trim() + ' vs ' + teamEls[1].textContent.trim();
+                    const teamLines = [];
+                    const oddsLines = [];
+                    for (const line of lines) {
+                        if (/^\\d{1,2}:\\d{2}$/.test(line) || /^(Hoy|Mañana|Ayer|\\d{2}\\/\\d{2})/i.test(line) || line.startsWith('+') || /^(1X2|Total|Goles|Ambos)/i.test(line)) {
+                            continue;
+                        }
+                        const num = parseFloat(line.replace(',', '.'));
+                        if (!isNaN(num) && /^\\d+(\\.\\d+)?$/.test(line.replace(',', '.'))) {
+                            oddsLines.push(num);
+                        } else if (line.length > 2 && !/^\\d+$/.test(line)) {
+                            teamLines.push(line);
+                        }
                     }
 
-                    if (odds.length >= 2) {
+                    if (teamLines.length >= 2 && oddsLines.length >= 3) {
                         events.push({
-                            teams: teams,
-                            odds: odds,
-                            text: text.trim().substring(0, 300)
+                            home: teamLines[0],
+                            away: teamLines[1],
+                            odds: oddsLines
                         });
                     }
                 });
-
-                if (events.length === 0) {
-                    const odds = [];
-                    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null, false);
-                    let node;
-                    while (node = walker.nextNode()) {
-                        const t = node.textContent.trim();
-                        if (/^\\d+\\.\\d+$/.test(t)) {
-                            const v = parseFloat(t);
-                            if (v > 1.0 && v < 50) {
-                                let ctx = '';
-                                let el = node.parentElement;
-                                for (let i = 0; i < 5; i++) {
-                                    if (!el) break;
-                                    ctx = el.tagName + '.' + (el.className || '').substring(0,60) + ' > ' + ctx;
-                                    el = el.parentElement;
-                                }
-                                odds.push({val: v, ctx: ctx.substring(0, 500)});
-                            }
-                        }
-                    }
-                    return {_fallback: true, odds: odds};
-                }
-
                 return events;
             }
             """
             raw = page.evaluate(js)
-
-            if isinstance(raw, dict) and raw.get("_fallback"):
-                return self._extract_from_dom_fallback(raw.get("odds", []))
-
-            print(f"  [DOM] {len(raw)} game elements encontrados")
-            if not raw:
-                return 0
+            print(f"  [DOM] {len(raw)} partidos encontrados en Meridianbet")
 
             base = {
                 "deporte": "Futbol", "casa": "Meridianbet", "liga": "",
@@ -437,63 +475,75 @@ class MeridianbetScraper:
                 "url_completa": URL, "timestamp": datetime.now().isoformat(),
             }
 
-            for game in raw:
-                odds_list = game.get("odds", [])
-                teams = game.get("teams", "")
-                game_text = game.get("text", "")
+            for ev in raw:
+                home = ev["home"]
+                away = ev["away"]
+                full_name = f"{home} vs {away}"
+                odds = ev["odds"]
 
-                if len(odds_list) < 2:
-                    continue
-
-                mercado = None
-                if len(odds_list) == 3:
-                    middle_val = odds_list[1]
-                    if 0.25 <= middle_val <= 9.5 and middle_val in [x * 0.25 for x in range(1, 40)]:
-                        mercado = "Goles - Mas/Menos"
-
-                if not mercado:
-                    for k, v in MARKET_MAP.items():
-                        if _normalize(k) in _normalize(game_text):
-                            if v not in ("1X2", "Doble Oportunidad"):
-                                mercado = v
-                                break
-
-                if not mercado:
-                    continue
-
-                if len(odds_list) == 3 and mercado == "Goles - Mas/Menos":
-                    line = odds_list[1]
-                    selections = [
-                        {"name": f"Mas de {line} goles", "odds": odds_list[0]},
-                        {"name": f"Menos de {line} goles", "odds": odds_list[2]},
-                    ]
-                elif len(odds_list) >= 2:
-                    selections = [{"name": f"Opcion {i+1}", "odds": v} for i, v in enumerate(odds_list[:4])]
-                else:
-                    continue
-
-                event_name = teams if teams and " vs " in teams else "Evento"
-
-                for sel in selections:
-                    d = {
+                # 1X2 (odds 0, 1, 2)
+                if len(odds) >= 3 and odds[0] > 1.01 and odds[1] > 1.01 and odds[2] > 1.01:
+                    batch.append({
                         **base,
-                        "evento": event_name,
-                        "mercado": mercado,
-                        "tipo_mercado": mercado,
-                        "cuota": sel["odds"],
-                        "seleccion": sel["name"],
-                    }
-                    enviar_oportunidad(d)
-                    total += 1
+                        "evento": full_name,
+                        "mercado": "1X2",
+                        "tipo_mercado": "1X2",
+                        "cuota": odds[0],
+                        "seleccion": home,
+                    })
+                    batch.append({
+                        **base,
+                        "evento": full_name,
+                        "mercado": "1X2",
+                        "tipo_mercado": "1X2",
+                        "cuota": odds[1],
+                        "seleccion": "Empate",
+                    })
+                    batch.append({
+                        **base,
+                        "evento": full_name,
+                        "mercado": "1X2",
+                        "tipo_mercado": "1X2",
+                        "cuota": odds[2],
+                        "seleccion": away,
+                    })
+                    total += 3
+
+                # Goles Mas/Menos (en Meridianbet el orden es: Menos, Linea, Mas)
+                if len(odds) >= 6:
+                    under_odd = odds[3]
+                    line = odds[4]
+                    over_odd = odds[5]
+                    if 0.5 <= line <= 6.5 and over_odd > 1.01 and under_odd > 1.01:
+                        batch.append({
+                            **base,
+                            "evento": full_name,
+                            "mercado": "Goles - Mas/Menos",
+                            "tipo_mercado": "Goles - Mas/Menos",
+                            "cuota": over_odd,
+                            "seleccion": f"Mas de {line}",
+                        })
+                        batch.append({
+                            **base,
+                            "evento": full_name,
+                            "mercado": "Goles - Mas/Menos",
+                            "tipo_mercado": "Goles - Mas/Menos",
+                            "cuota": under_odd,
+                            "seleccion": f"Menos de {line}",
+                        })
+                        total += 2
 
         except Exception as e:
-            print(f"  Error DOM: {e}")
+            print(f"  Error DOM Meridianbet: {e}")
 
         print(f"  DOM odds enviadas: {total}")
+        if batch:
+            enviar_oportunidades_batch(batch)
         return total
 
     def _extract_from_dom_fallback(self, odds):
         total = 0
+        batch = []
         grouped = {}
         for item in odds:
             ctx = re.sub(r'\s+', ' ', item.get("ctx", ""))
@@ -524,14 +574,24 @@ class MeridianbetScraper:
 
             mercado = None
             for k, v in MARKET_MAP.items():
-                if _normalize(k) in _normalize(ctx):
-                    if v not in ("1X2", "Doble Oportunidad"):
+                if normalize_text(k) in normalize_text(ctx):
+                    if v != "Doble Oportunidad":
                         mercado = v
                         break
+            if not mercado and len(odds_list) == 3:
+                mercado = "1X2"
+
             if not mercado:
                 continue
 
-            if len(odds_list) >= 2:
+            if mercado == "1X2" and len(odds_list) >= 3 and " vs " in data["evento"]:
+                p1, p2 = data["evento"].split(" vs ", 1)
+                selections = [
+                    {"name": p1.strip() or "Local", "odds": odds_list[0]},
+                    {"name": "Empate", "odds": odds_list[1]},
+                    {"name": p2.strip() or "Visitante", "odds": odds_list[2]},
+                ]
+            elif len(odds_list) >= 2:
                 selections = [{"name": f"Opcion {i+1}", "odds": v} for i, v in enumerate(odds_list[:4])]
                 for sel in selections:
                     d = {
@@ -542,10 +602,11 @@ class MeridianbetScraper:
                         "cuota": sel["odds"],
                         "seleccion": sel.get("name", ""),
                     }
-                    enviar_oportunidad(d)
+                    batch.append(d)
                     total += 1
 
         print(f"  DOM fallback odds enviadas: {total}")
+        if batch: enviar_oportunidades_batch(batch)
         return total
 
     def ejecutar_scraping_optimizado(self):

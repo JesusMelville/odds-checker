@@ -1,0 +1,2 @@
+file appendonly.aof.156.base.rdb seq 156 type b
+file appendonly.aof.156.incr.aof seq 156 type i

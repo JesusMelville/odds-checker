@@ -1,7 +1,8 @@
-﻿import requests
+import requests
 from datetime import datetime
 import sys
 import os
+import time
 
 root_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if root_path not in sys.path:
@@ -29,7 +30,7 @@ def clear_odds():
         print(f"No se pudo limpiar BD: {e}")
 
 
-def enviar_oportunidad(data):
+def enviar_oportunidad(data, max_retries=3):
     if "timestamp" not in data:
         data["timestamp"] = datetime.now().isoformat()
 
@@ -39,42 +40,52 @@ def enviar_oportunidad(data):
         except Exception as e:
             print(f"Error en detector de Surebets: {e}")
 
-    try:
-        r = requests.post(API_URL_SINGLE, json=data, timeout=15.0)
-        if r.status_code != 200:
-            print(f"[send] FAIL {data.get('casa','?')} {data.get('evento','?')[:30]} HTTP {r.status_code}")
-        else:
-            print(f"[send] OK {data.get('casa','?')} {data.get('evento','?')[:30]}")
-    except requests.exceptions.RequestException as e:
-        print(f"[send] EXC {data.get('casa','?')} {data.get('evento','?')[:30]} {e}")
+    for attempt in range(max_retries):
+        try:
+            r = requests.post(API_URL_SINGLE, json=data, timeout=30.0)
+            if r.status_code == 200:
+                print(f"[send] OK {data.get('casa','?')} {data.get('evento','?')[:30]}")
+                return
+            else:
+                print(f"[send] FAIL {data.get('casa','?')} {data.get('evento','?')[:30]} HTTP {r.status_code}")
+        except requests.exceptions.RequestException as e:
+            print(f"[send] EXC {data.get('casa','?')} {data.get('evento','?')[:30]} intento {attempt+1}/{max_retries} {e}")
+
+        if attempt < max_retries - 1:
+            wait = 2 ** attempt
+            time.sleep(wait)
+
+    print(f"[send] LOST {data.get('casa','?')} {data.get('evento','?')[:30]} tras {max_retries} intentos")
 
 
-def enviar_oportunidades_batch(lista_cuotas, batch_size=500):
+def enviar_oportunidades_batch(lista_cuotas, batch_size=500, max_retries=2):
     if not lista_cuotas:
         return
 
+    now_iso = datetime.now().isoformat()
     for d in lista_cuotas:
         if "timestamp" not in d:
-            d["timestamp"] = datetime.now().isoformat()
-
-    if detector_surebet:
-        for d in lista_cuotas:
-            try:
-                detector_surebet.registrar_oportunidad(d)
-            except:
-                pass
+            d["timestamp"] = now_iso
 
     total = len(lista_cuotas)
     enviados = 0
     for i in range(0, total, batch_size):
         batch = lista_cuotas[i:i + batch_size]
-        try:
-            r = requests.post(API_URL_BATCH, json=batch, timeout=60.0)
-            if r.status_code == 200:
-                enviados += len(batch)
-            else:
-                print(f"  Error en batch {i // batch_size}: HTTP {r.status_code}")
-        except requests.exceptions.RequestException as e:
-            print(f"  Error enviando batch {i // batch_size}: {e}")
+        sent = False
+        for attempt in range(max_retries):
+            try:
+                r = requests.post(API_URL_BATCH, json=batch, timeout=30.0)
+                if r.status_code == 200:
+                    enviados += len(batch)
+                    sent = True
+                    break
+                else:
+                    print(f"  Batch {i // batch_size}: HTTP {r.status_code}")
+            except requests.exceptions.RequestException as e:
+                print(f"  Batch {i // batch_size}: {e}")
+            if attempt < max_retries - 1:
+                time.sleep(0.5)
+        if not sent:
+            print(f"  Batch {i // batch_size}: LOST")
 
     print(f"  Cuotas enviadas al backend: {enviados}/{total}")

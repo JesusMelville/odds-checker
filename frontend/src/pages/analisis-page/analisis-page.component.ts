@@ -60,7 +60,7 @@ interface CombinadaBet {
               <input [(ngModel)]="searchLocal" (input)="buscarEquipo('local')" placeholder="Buscar equipo..."
                      class="w-full bg-slate-800 border border-slate-600 rounded-lg px-4 py-2.5 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 transition" />
               <div *ngIf="resultsLocal.length > 0" class="absolute z-50 mt-1 w-full bg-slate-800 border border-slate-600 rounded-lg shadow-xl max-h-60 overflow-y-auto">
-                <div *ngFor="let t of resultsLocal" (click)="seleccionarEquipo('local', t)"
+                <div *ngFor="let t of resultsLocal; trackBy: trackById" (click)="seleccionarEquipo('local', t)"
                      class="px-4 py-2.5 hover:bg-emerald-500/20 cursor-pointer flex items-center gap-3 border-b border-slate-700 last:border-0">
                   <img *ngIf="t.logo" [src]="t.logo" class="w-6 h-6" />
                   <div>
@@ -80,7 +80,7 @@ interface CombinadaBet {
               <input [(ngModel)]="searchVisitante" (input)="buscarEquipo('visitante')" placeholder="Buscar equipo..."
                      class="w-full bg-slate-800 border border-slate-600 rounded-lg px-4 py-2.5 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 transition" />
               <div *ngIf="resultsVisitante.length > 0" class="absolute z-50 mt-1 w-full bg-slate-800 border border-slate-600 rounded-lg shadow-xl max-h-60 overflow-y-auto">
-                <div *ngFor="let t of resultsVisitante" (click)="seleccionarEquipo('visitante', t)"
+                <div *ngFor="let t of resultsVisitante; trackBy: trackById" (click)="seleccionarEquipo('visitante', t)"
                      class="px-4 py-2.5 hover:bg-emerald-500/20 cursor-pointer flex items-center gap-3 border-b border-slate-700 last:border-0">
                   <img *ngIf="t.logo" [src]="t.logo" class="w-6 h-6" />
                   <div>
@@ -127,7 +127,7 @@ interface CombinadaBet {
 
           <!-- TABS -->
           <div class="bg-slate-900/30 border border-slate-700 rounded-xl p-1 mb-6 flex flex-wrap gap-1">
-            <button *ngFor="let tab of tabs" (click)="activeTab = tab.id"
+            <button *ngFor="let tab of tabs; trackBy: trackById" (click)="activeTab = tab.id"
                     [class]="activeTab === tab.id ? 'bg-emerald-500 text-white' : 'text-slate-400 hover:text-white'"
                     class="px-4 py-2 rounded-lg text-xs font-black uppercase transition-all">{{ tab.label }}</button>
           </div>
@@ -159,7 +159,7 @@ interface CombinadaBet {
             <div class="bg-slate-900/50 border border-slate-700 rounded-2xl p-6">
               <h3 class="text-sm font-black text-slate-400 uppercase tracking-wider mb-4">Top 3 Marcadores</h3>
               <div class="grid grid-cols-3 gap-4">
-                <div *ngFor="let m of prediccion.top_marcadores; let i = index"
+                <div *ngFor="let m of prediccion.top_marcadores; let i = index; trackBy: trackByIndex"
                      class="bg-slate-800/50 border border-slate-700 rounded-xl p-4 text-center"
                      [class.border-emerald-500]="i === 0">
                   <p class="text-2xl font-black text-white">{{ m.score }}</p>
@@ -188,7 +188,7 @@ interface CombinadaBet {
             </div>
             <h4 class="text-xs font-bold text-slate-500 uppercase mb-3">Over / Under</h4>
             <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              <div *ngFor="let line of overUnderLines(prediccion.goles)" class="bg-slate-800/50 rounded-lg p-3">
+              <div *ngFor="let line of overUnderLines(prediccion.goles); trackBy: trackByLabel" class="bg-slate-800/50 rounded-lg p-3">
                 <p class="text-xs text-slate-500 mb-2 font-bold">{{ line.label }}</p>
                 <div class="flex justify-between items-center">
                   <span class="text-emerald-400 font-bold text-sm">O {{ line.over }}%</span>
@@ -221,7 +221,7 @@ interface CombinadaBet {
             </div>
             <h4 class="text-xs font-bold text-slate-500 uppercase mb-3">Over / Under</h4>
             <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              <div *ngFor="let line of overUnderLines(prediccion.corners)" class="bg-slate-800/50 rounded-lg p-3">
+              <div *ngFor="let line of overUnderLines(prediccion.corners); trackBy: trackByLabel" class="bg-slate-800/50 rounded-lg p-3">
                 <p class="text-xs text-slate-500 mb-2 font-bold">{{ line.label }}</p>
                 <div class="flex justify-between items-center">
                   <span class="text-emerald-400 font-bold text-sm">O {{ line.over }}%</span>
@@ -237,7 +237,7 @@ interface CombinadaBet {
 
           <!-- STATS -->
           <div *ngIf="activeTab === 'stats'" class="space-y-6">
-            <div *ngFor="let block of statsBlocks" class="bg-slate-900/50 border border-slate-700 rounded-2xl p-6">
+            <div *ngFor="let block of statsBlocks; trackBy: trackByTitle" class="bg-slate-900/50 border border-slate-700 rounded-2xl p-6">
               <h3 class="text-sm font-black text-slate-400 uppercase tracking-wider mb-4">{{ block.title }}</h3>
               <div class="grid grid-cols-3 gap-4 mb-4">
                 <div class="bg-slate-800/50 rounded-xl p-3 text-center">
@@ -254,7 +254,7 @@ interface CombinadaBet {
                 </div>
               </div>
               <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                <div *ngFor="let line of overUnderLines(block.data)" class="bg-slate-800/50 rounded-lg p-2">
+                <div *ngFor="let line of overUnderLines(block.data); trackBy: trackByLabel" class="bg-slate-800/50 rounded-lg p-2">
                   <p class="text-[10px] text-slate-500 font-bold">{{ line.label }}</p>
                   <div class="flex justify-between text-xs">
                     <span class="text-emerald-400">O {{ line.over }}%</span>
@@ -267,13 +267,13 @@ interface CombinadaBet {
 
           <!-- JUGADORES -->
           <div *ngIf="activeTab === 'jugadores'" class="space-y-6">
-            <div *ngFor="let block of playerBlocks" class="bg-slate-900/50 border border-slate-700 rounded-2xl p-6">
+            <div *ngFor="let block of playerBlocks; trackBy: trackByTitle" class="bg-slate-900/50 border border-slate-700 rounded-2xl p-6">
               <h3 class="text-sm font-black uppercase tracking-wider mb-4"
                   [class.text-emerald-400]="block.isLocal" [class.text-blue-400]="!block.isLocal">
                 {{ block.title }}
               </h3>
               <div class="space-y-2">
-                <div *ngFor="let j of block.players; let i = index"
+                <div *ngFor="let j of block.players; let i = index; trackBy: trackByIndex"
                      class="flex items-center gap-4 bg-slate-800/50 rounded-lg px-4 py-3"
                      [class.border-emerald-500]="i === 0 && j.prob_anota >= 30">
                   <span class="text-slate-600 text-xs w-4 font-bold">#{{ i + 1 }}</span>
@@ -335,7 +335,7 @@ interface CombinadaBet {
             <!-- FILTROS DE MERCADO -->
             <div class="bg-slate-900/50 border border-slate-700 rounded-2xl p-4">
               <div class="flex flex-wrap gap-3">
-                <label *ngFor="let f of marketFilters" class="flex items-center gap-2 cursor-pointer">
+                <label *ngFor="let f of marketFilters; trackBy: trackByFilter" class="flex items-center gap-2 cursor-pointer">
                   <input type="checkbox" [(ngModel)]="f.enabled" (change)="filtrarCombinada()" 
                          class="w-4 h-4 rounded bg-slate-800 border-slate-600 text-emerald-500 focus:ring-emerald-500" />
                   <span class="text-xs font-bold uppercase tracking-wider" [class.text-slate-400]="f.enabled" [class.text-slate-600]="!f.enabled">{{ f.label }}</span>
@@ -353,7 +353,7 @@ interface CombinadaBet {
                 No hay Over bets disponibles con los filtros actuales.
               </div>
               <div *ngIf="combinadaFiltrada.length > 0" class="space-y-3">
-                <div *ngFor="let bet of combinadaFiltrada" 
+                <div *ngFor="let bet of combinadaFiltrada; trackBy: trackByBet" 
                      class="bg-slate-800/50 border rounded-xl px-4 py-3"
                      [class.border-emerald-500]="bet.ev != null && bet.ev > 0.15"
                      [class.border-amber-500]="bet.ev != null && bet.ev > 0.05 && bet.ev <= 0.15"
@@ -375,7 +375,7 @@ interface CombinadaBet {
                       <!-- BEST ODDS -->
                       <div *ngIf="bet.bestOdds && bet.bestOdds.length > 0" class="text-right min-w-[100px]">
                         <p class="text-[10px] text-slate-500 uppercase">Mejor Cuota</p>
-                        <div *ngFor="let odd of bet.bestOdds.slice(0, 2)" class="flex items-center gap-2">
+                        <div *ngFor="let odd of bet.bestOdds.slice(0, 2); trackBy: trackByOdd" class="flex items-center gap-2">
                           <span class="text-xs font-bold"
                                 [class.text-amber-400]="odd.casa === 'Betano'"
                                 [class.text-emerald-400]="odd.casa === 'Apuesta Total'">{{ odd.cuota }}</span>
@@ -425,6 +425,7 @@ export class AnalisisPageComponent implements OnInit, OnDestroy {
   apiStats: any = null;
   bestValueBet: CombinadaBet | null = null;
   combinadaFiltrada: CombinadaBet[] = [];
+  allCombinadaBets: CombinadaBet[] = [];
 
   marketFilters = [
     { key: 'goles', label: 'Goles', enabled: true },
@@ -554,6 +555,7 @@ export class AnalisisPageComponent implements OnInit, OnDestroy {
       bets: allBets
     }).subscribe({
       next: (processedBets) => {
+        this.allCombinadaBets = processedBets;
         this.combinadaFiltrada = processedBets
           .filter((b: CombinadaBet) => this.marketFilters.some(f => f.key === b.tipo && f.enabled))
           .sort((a: CombinadaBet, b: CombinadaBet) => (b.ev || 0) - (a.ev || 0));
@@ -567,7 +569,10 @@ export class AnalisisPageComponent implements OnInit, OnDestroy {
   }
 
   filtrarCombinada() {
-    this.combinadaFiltrada = (this.prediccion?.combinada_recomendada || [])
+    const source = this.allCombinadaBets.length > 0
+      ? this.allCombinadaBets
+      : (this.prediccion?.combinada_recomendada || []);
+    this.combinadaFiltrada = source
       .filter((b: CombinadaBet) => this.marketFilters.some(f => f.key === b.tipo && f.enabled))
       .sort((a: CombinadaBet, b: CombinadaBet) => (b.ev || 0) - (a.ev || 0));
     this.bestValueBet = this.combinadaFiltrada.length > 0 ? this.combinadaFiltrada[0] : null;
@@ -607,4 +612,12 @@ export class AnalisisPageComponent implements OnInit, OnDestroy {
       { title: 'Jugadores Visitante', players: this.prediccion.jugadores_visitante || [], isLocal: false },
     ];
   }
+
+  trackById(index: number, item: any): any { return item.id || item.name || index; }
+  trackByIndex(index: number): number { return index; }
+  trackByLabel(index: number, item: any): string { return item.label || String(index); }
+  trackByTitle(index: number, item: any): string { return item.title || String(index); }
+  trackByFilter(index: number, item: any): string { return item.key || String(index); }
+  trackByBet(index: number, item: any): string { return `${item.text}|${item.tipo}`; }
+  trackByOdd(index: number, item: any): string { return `${item.casa}|${item.cuota}`; }
 }

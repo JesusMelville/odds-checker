@@ -1,4 +1,4 @@
-import { Component, OnInit, OnDestroy } from '@angular/core';
+import { Component, OnInit, OnDestroy, Input } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { OddsService } from '../../../core/services/odds.service';
@@ -17,101 +17,75 @@ import { filter } from 'rxjs/operators';
   imports: [CommonModule, SurebetCardComponent],
   template: `
     <div class="space-y-4">
-      <!-- Header con filtros -->
-      <div class="flex justify-between items-center mb-6">
+      <!-- Header -->
+      <div class="flex items-center justify-between mb-2">
         <div>
-          <h2 class="text-2xl font-black text-emerald-400 mb-1 tracking-tight">Surebets Detectados</h2>
-          <p class="text-sm text-slate-400">Oportunidades de arbitraje garantizado</p>
+          <h2 class="text-xl font-black text-emerald-400 tracking-tight">Surebets Detectados</h2>
+          <p class="text-xs text-slate-500">{{ surebetsFiltrados.length }} de {{ todosLosSurebets.length }} mostrando</p>
         </div>
-        <div class="space-x-2">
-          <button 
-            (click)="filtrarPorRoi(-20)" 
-            [class]="minRoi === -20 ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/30' : 'bg-slate-700 text-slate-300 hover:bg-slate-600'"
-            class="px-4 py-2 rounded-lg text-xs font-bold uppercase transition-all"
-          >
-            TODOS
-          </button>
-          <button 
-            (click)="filtrarPorRoi(1)" 
-            [class]="minRoi === 1 ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/30' : 'bg-slate-700 text-slate-300 hover:bg-slate-600'"
-            class="px-4 py-2 rounded-lg text-xs font-bold uppercase transition-all"
-          >
-            ROI ≥ 1%
-          </button>
-          <button 
-            (click)="filtrarPorRoi(2)" 
-            [class]="minRoi === 2 ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/30' : 'bg-slate-700 text-slate-300 hover:bg-slate-600'"
-            class="px-4 py-2 rounded-lg text-xs font-bold uppercase transition-all"
-          >
-            ROI ≥ 2%
-          </button>
-          <button 
-            (click)="filtrarPorRoi(5)" 
-            [class]="minRoi === 5 ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/30' : 'bg-slate-700 text-slate-300 hover:bg-slate-600'"
-            class="px-4 py-2 rounded-lg text-xs font-bold uppercase transition-all"
-          >
-            ROI ≥ 5%
+        <div class="flex items-center gap-1.5">
+          <span class="text-[10px] text-slate-500 font-bold uppercase mr-1">ROI</span>
+          <button *ngFor="let r of roiFilters" (click)="filtrarPorRoi(r)"
+                  [class]="minRoi === r ? 'bg-emerald-600 text-white shadow-md' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'"
+                  class="px-2.5 py-1 rounded text-[10px] font-bold uppercase transition-all">
+            {{ r === -20 ? 'Todos' : '≥' + r + '%' }}
           </button>
         </div>
       </div>
 
-      <!-- Filtro pre-live -->
-      <div class="flex gap-2 mb-4">
-        <button (click)="soloPreLive = true; aplicarFiltro()"
-                [class]="soloPreLive ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/30' : 'bg-slate-700 text-slate-300 hover:bg-slate-600'"
-                class="px-4 py-2 rounded-lg text-xs font-bold uppercase transition-all">
-          Solo Pre-Live
+      <!-- Fila 1: Categoría y Pre-Live toggles -->
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="flex gap-1 bg-slate-900/60 p-1 rounded-xl border border-slate-700/50">
+          <button (click)="tipoDeporte = 'real'; aplicarFiltro()"
+                  [class]="tipoDeporte === 'real' ? 'bg-emerald-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800'"
+                  class="px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase transition-all">
+            ⚽ Solo Fútbol Real
+          </button>
+          <button (click)="tipoDeporte = 'virtual'; aplicarFiltro()"
+                  [class]="tipoDeporte === 'virtual' ? 'bg-cyan-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800'"
+                  class="px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase transition-all">
+            🎮 Solo e-Sports
+          </button>
+          <button (click)="tipoDeporte = 'todos'; aplicarFiltro()"
+                  [class]="tipoDeporte === 'todos' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:bg-slate-800'"
+                  class="px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase transition-all">
+            Todos
+          </button>
+        </div>
+
+        <div class="flex gap-1 bg-slate-900/60 p-1 rounded-xl border border-slate-700/50">
+          <button (click)="soloPreLive = true; aplicarFiltro()"
+                  [class]="soloPreLive ? 'bg-emerald-600/20 text-emerald-400 border border-emerald-500/50' : 'text-slate-500'"
+                  class="px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase transition-all">
+            Solo Pre-Live
+          </button>
+          <button (click)="soloPreLive = false; aplicarFiltro()"
+                  [class]="!soloPreLive ? 'bg-emerald-600/20 text-emerald-400 border border-emerald-500/50' : 'text-slate-500'"
+                  class="px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase transition-all">
+            En Vivo + Pre
+          </button>
+        </div>
+      </div>
+
+      <!-- Fila 2: Filtro de casas -->
+      <div *ngIf="casasDisponibles.length > 0" class="flex flex-wrap items-center gap-1.5">
+        <span class="text-[9px] text-slate-600 uppercase font-black tracking-widest mr-1">Casas</span>
+        <button *ngFor="let casa of casasDisponibles; trackBy: trackByCasa"
+                (click)="toggleCasa(casa)"
+                [class]="isCasaActiva(casa) ? 'bg-emerald-600/15 text-emerald-400 border-emerald-500/40' : 'bg-slate-800/50 text-slate-600 border-slate-700/30 line-through'"
+                class="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase border transition-all">
+          {{ casa }}
         </button>
-        <button (click)="soloPreLive = false; aplicarFiltro()"
-                [class]="!soloPreLive ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/30' : 'bg-slate-700 text-slate-300 hover:bg-slate-600'"
-                class="px-4 py-2 rounded-lg text-xs font-bold uppercase transition-all">
-          Todos (incl. en vivo)
+        <button (click)="toggleTodasCasas()"
+                class="text-[9px] text-slate-500 hover:text-emerald-400 font-bold uppercase ml-1 transition-colors">
+          {{ casasExcluidas.size === 0 ? 'Ocultar' : 'Mostrar' }} Todo
         </button>
-      </div>
-
-      <!-- Filtro de casas -->
-      <div *ngIf="casasDisponibles.length > 0" class="mb-4">
-        <div class="flex items-center gap-2 mb-2">
-          <span class="text-[10px] text-slate-500 uppercase font-black tracking-widest">Filtrar Casas</span>
-          <button (click)="toggleTodasCasas()"
-                  class="text-[10px] text-emerald-500 hover:text-emerald-400 uppercase font-bold transition-colors">
-            {{ casasExcluidas.size === 0 ? 'Ocultar Todas' : 'Mostrar Todas' }}
-          </button>
-        </div>
-        <div class="flex flex-wrap gap-1.5">
-          <button *ngFor="let casa of casasDisponibles; trackBy: trackByCasa"
-                  (click)="toggleCasa(casa)"
-                  [class]="isCasaActiva(casa) ? 'bg-emerald-600/20 text-emerald-400 border-emerald-500/50' : 'bg-slate-800 text-slate-500 border-slate-700/50 line-through'"
-                  class="px-3 py-1 rounded-full text-[10px] font-bold uppercase border transition-all">
-            {{ casa }}
-          </button>
-        </div>
-      </div>
-
-      <!-- Stats -->
-      <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6">
-        <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-4">
-          <p class="text-xs text-slate-500 uppercase font-semibold tracking-wide">Total Detectados</p>
-          <p class="text-3xl font-black text-emerald-400 mt-1">{{ todosLosSurebets.length }}</p>
-        </div>
-        <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-4">
-          <p class="text-xs text-slate-500 uppercase font-semibold tracking-wide">Activos</p>
-          <p class="text-3xl font-black text-emerald-400 mt-1">{{ surebetsFiltrados.length }}</p>
-        </div>
-        <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-4">
-          <p class="text-xs text-slate-500 uppercase font-semibold tracking-wide">ROI Máximo</p>
-          <p class="text-3xl font-black text-rose-500 mt-1">{{ roiMaximo }}%</p>
-        </div>
-        <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-4">
-          <p class="text-xs text-slate-500 uppercase font-semibold tracking-wide">ROI Promedio</p>
-          <p class="text-3xl font-black text-blue-400 mt-1">{{ roiPromedio }}%</p>
-        </div>
       </div>
 
       <!-- Lista de Surebets -->
-      <div class="space-y-4">
+      <div class="space-y-4 mt-4">
         <!-- Positivos (ROI >= 0) -->
-        <div *ngIf="surebetsPositivos.length > 0" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div *ngIf="surebetsPositivos.length > 0" class="grid grid-cols-1 lg:grid-cols-2 gap-3">
           <app-surebet-card
             *ngFor="let sb of surebetsPositivos; trackBy: trackByEvento"
             [surebet]="sb"
@@ -120,44 +94,39 @@ import { filter } from 'rxjs/operators';
           ></app-surebet-card>
         </div>
 
-        <!-- Negativos (ROI < 0) collapsed en 2x2 -->
+        <!-- Negativos (ROI < 0) -->
         <div *ngIf="surebetsNegativos.length > 0">
-          <div class="grid grid-cols-2 gap-3">
-            <div *ngFor="let sb of surebetsNegativos.slice(0, showNegativos ? surebetsNegativos.length : 3)"
+          <div class="flex items-center gap-2 mb-2">
+            <p class="text-[10px] text-slate-500 uppercase font-bold tracking-widest">Negativos</p>
+            <span class="text-[9px] text-rose-400 bg-rose-500/15 px-2 py-0.5 rounded-full font-bold">{{ surebetsNegativos.length }}</span>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+            <div *ngFor="let sb of surebetsNegativos; trackBy: trackByEvento"
                  (click)="onSelectNegativo(sb)"
-                 class="bg-slate-900/60 border border-slate-700/50 rounded-xl p-3 cursor-pointer hover:border-slate-500/50 hover:bg-slate-800/50 transition-all group">
-              <p class="text-xs text-slate-400 uppercase font-bold truncate">{{ sb.evento }}</p>
-              <p class="text-base font-black text-rose-400 mt-0.5 font-mono">
-                {{ sb.roi_porcentaje }}%
-              </p>
-              <p class="text-xs text-slate-500 truncate mt-0.5">{{ sb.casa_a }} vs {{ sb.casa_b }}</p>
-            </div>
-            <!-- Celda "+N" para expandir -->
-            <div *ngIf="surebetsNegativos.length > 3 && !showNegativos"
-                 (click)="showNegativos = true"
-                 class="bg-slate-900/30 border border-dashed border-slate-700/50 rounded-xl p-3 flex items-center justify-center cursor-pointer hover:border-emerald-500/50 hover:bg-slate-800/30 transition-all group">
-              <span class="text-2xl font-black text-emerald-500 group-hover:scale-110 transition-transform">+{{ surebetsNegativos.length - 3 }}</span>
+                 class="bg-slate-900/60 border border-slate-700/50 rounded-lg p-2.5 cursor-pointer hover:border-rose-500/30 hover:bg-slate-800/50 transition-all">
+              <p class="text-[10px] text-slate-400 uppercase font-bold truncate">{{ sb.evento }}</p>
+              <p class="text-sm font-black text-rose-400 font-mono mt-0.5">{{ sb.roi_porcentaje }}%</p>
+              <p class="text-[9px] text-slate-600 truncate mt-0.5">{{ sb.casa_a }} vs {{ sb.casa_b }}</p>
             </div>
           </div>
-          <button *ngIf="showNegativos" (click)="showNegativos = false"
-                  class="mt-2 text-xs text-slate-500 hover:text-slate-300 uppercase font-bold transition-colors">
-            &Delta; Colapsar negativos
-          </button>
         </div>
 
         <!-- Empty state -->
         <div *ngIf="surebetsFiltrados.length === 0"
-             class="bg-slate-900/40 border border-slate-700/60 rounded-2xl p-16 text-center">
-          <p class="text-slate-500 font-medium uppercase text-sm tracking-widest">
-            {{ todosLosSurebets.length === 0 
-              ? 'Esperando surebets del scanner...' 
-              : 'Sin surebets con el filtro seleccionado'
+             class="bg-slate-900/40 border border-slate-700/60 rounded-2xl p-12 text-center">
+          <div class="w-12 h-12 bg-slate-800 rounded-full flex items-center justify-center mx-auto mb-3">
+            <svg class="w-6 h-6 text-slate-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+          </div>
+          <p class="text-slate-500 font-medium text-sm">
+            {{ todosLosSurebets.length === 0
+              ? 'Esperando surebets del scanner...'
+              : 'Sin surebets con el filtro actual'
             }}
           </p>
         </div>
       </div>
 
-      <!-- Alerta discreta para ROI alto -->
+      <!-- Alerta ROI alto -->
       <div *ngIf="alertaRoiAlto" class="fixed top-4 right-4 bg-slate-800/90 text-white rounded-xl p-4 shadow-xl border border-emerald-500/40 z-50 backdrop-blur">
         <p class="font-bold uppercase text-xs text-emerald-400 tracking-widest">Surebet Detectado</p>
         <p class="text-sm mt-1 text-slate-300">{{ alertaRoiAlto.evento }}</p>
@@ -174,13 +143,16 @@ export class SurebetListComponent implements OnInit, OnDestroy {
   surebetsNegativos: any[] = [];
   showNegativos = false;
   minRoi: number = -20;
+  roiFilters = [-20, 1, 2, 5];
   roiMaximo: number = 0;
   roiPromedio: number = 0;
   alertaRoiAlto: any = null;
   soloPreLive: boolean = true;
+  tipoDeporte: 'real' | 'virtual' | 'todos' = 'real';
 
   casasDisponibles: string[] = [];
   casasExcluidas: Set<string> = new Set();
+  @Input() todasLasCasas: string[] = [];
 
   /** Expuesto al template para parseFloat */
   parseFloat = parseFloat;
@@ -197,11 +169,8 @@ export class SurebetListComponent implements OnInit, OnDestroy {
 
     // Escuchar surebets en tiempo real via OddsService (Socket.io)
     this.surebetSubscription = this.oddsService.surebets$.subscribe(surebets => {
-      surebets.forEach(sb => {
-        if (!OddsService.esEventoVirtual(sb.evento) && !OddsService.esEventoVirtual(sb.evento_key)) {
-          this._agregarSurebet(sb);
-        }
-      });
+      this.todosLosSurebets = surebets || [];
+      this.aplicarFiltro();
     });
 
     // Escuchar alertas de ROI alto
@@ -211,22 +180,17 @@ export class SurebetListComponent implements OnInit, OnDestroy {
   }
 
   cargarSurebetsActivos() {
-    this.http.get<any[]>(`${environment.apiUrl}/api/surebets-active?minRoi=-20.0`).subscribe(
+    this.http.get<any[]>(`${environment.apiUrl}/api/surebets-active?minRoi=-20.0&tipo=todos`).subscribe(
       data => {
-        // No sobrescribir si ya hay surebets locales (agregados via OddsService)
-        const server = data || [];
-        server.forEach(sb => {
-          if (!OddsService.esEventoVirtual(sb.evento) && !OddsService.esEventoVirtual(sb.evento_key)) {
-            this._agregarSurebet(sb);
-          }
-        });
+        this.todosLosSurebets = data || [];
+        this.aplicarFiltro();
       },
       error => console.error('Error cargando surebets:', error)
     );
   }
 
   private _pairKey(sb: any): string {
-    return `${sb.evento_key}|${sb.mercado}|${sb.casa_a}|${sb.seleccion_a}|${sb.casa_b}|${sb.seleccion_b}`;
+    return sb.pair_key || `${sb.evento_key}|${sb.mercado}|${sb.casa_a}|${sb.seleccion_a}|${sb.casa_b}|${sb.seleccion_b}`;
   }
 
   private _agregarSurebet(surebet: any) {
@@ -264,7 +228,15 @@ export class SurebetListComponent implements OnInit, OnDestroy {
       const r = parseFloat(s.roi_porcentaje);
       if (r < this.minRoi) return false;
       if (this.soloPreLive && !s.es_pre_live) return false;
-      if (this.casasExcluidas.has(s.casa_a) && this.casasExcluidas.has(s.casa_b)) return false;
+      if (this.casasExcluidas.has(s.casa_a) || this.casasExcluidas.has(s.casa_b)) return false;
+
+      // Surebets es 100% exclusivo de 2 vías (1X2 pertenece solo a Scanner)
+      if (s.casa_c || (s.mercado && /1x2/i.test(s.mercado))) return false;
+
+      const isVirt = s.es_virtual === 1 || OddsService.esEventoVirtual(s.evento) || OddsService.esEventoVirtual(s.evento_key);
+      if (this.tipoDeporte === 'real' && isVirt) return false;
+      if (this.tipoDeporte === 'virtual' && !isVirt) return false;
+
       return true;
     });
 
@@ -286,7 +258,7 @@ export class SurebetListComponent implements OnInit, OnDestroy {
   }
 
   private _actualizarCasasDisponibles() {
-    const casas = new Set<string>();
+    const casas = new Set<string>(this.todasLasCasas);
     this.todosLosSurebets.forEach(s => {
       if (s.casa_a) casas.add(s.casa_a);
       if (s.casa_b) casas.add(s.casa_b);

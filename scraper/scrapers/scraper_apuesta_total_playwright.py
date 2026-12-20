@@ -1,4 +1,4 @@
-import unicodedata, re, requests, time, os
+import re, requests, time, os
 from datetime import datetime
 
 try:
@@ -6,13 +6,15 @@ try:
 except ImportError:
     sync_playwright = None
 
-from utils.utils import enviar_oportunidad
+from utils.utils import enviar_oportunidad, enviar_oportunidades_batch
 from utils.session_manager import save_cookies, load_cookies, has_saved_cookies, get_cookie_age
 from config.config import URLS
 from core.market_mapping import detectar, get_unidad
+from core.normalization import normalize_text
 from config.proxy import get_proxy
 from config.stealth import create_stealth_context
 from config.human_behavior import random_delay, navigate_with_warmup, human_type, human_click
+from scrapers.base_scraper import BaseScraper
 
 
 EN_TO_ES_TEAM = {
@@ -63,176 +65,23 @@ MARKET_TYPE_CONFIG = {
 }
 
 
-class ApuestaTotalPlaywrightScraper:
+class ApuestaTotalPlaywrightScraper(BaseScraper):
+    CASA = "Apuesta Total"
     KAMBI_BASE = "https://prod20392.kmianko.com"
     KAMBI_PAGE = KAMBI_BASE + "/es-pe/spbkv3/sports/1/daily?operatorToken=logout"
     KAMBI_PAGE_AUTH = KAMBI_BASE + "/es-pe/spbkv3/sports/1/daily"
-    OU_MARKET_TYPES = list(MARKET_TYPE_CONFIG.keys())
+    OU_MARKET_TYPES = list(MARKET_TYPE_CONFIG.keys()) + ["MW3W"]
     BATCH_SIZE = 80
     COOKIE_MAX_AGE_HOURS = 12
 
     def __init__(self):
+        super().__init__()
         self._cookies = {}
         self._logged_in = False
 
-    def _try_login(self, page, ctx):
-        """Intenta login con credenciales guardadas en variables de entorno."""
-        user = os.environ.get("APUESTATOTAL_USER", "")
-        pw = os.environ.get("APUESTATOTAL_PASS", "")
-        if not user or not pw:
-            print("  [AT Login] No hay credenciales (APUESTATOTAL_USER/APUESTATOTAL_PASS)")
-            return False
-
-        print(f"  [AT Login] Iniciando sesion con: {user[:4]}...")
-
-        # Navegar a pagina principal
-        try:
-            page.goto("https://www.apuestatotal.com", wait_until="domcontentloaded", timeout=20000)
-        except Exception:
-            pass
-        random_delay(2.0, 4.0)
-
-        # Buscar "Inicia sesion" en el header para abrir modal
-        login_selectors = [
-            'text=Inicia sesión',
-            'text=Inicia sesion',
-            'text=Iniciar sesión',
-            'text=Iniciar sesion',
-            'text=Inicia',
-            'a:has-text("Inicia")',
-            'button:has-text("Inicia")',
-            '[class*="login"]',
-            '[class*="sesion"]',
-        ]
-        clicked = False
-        for sel in login_selectors:
-            try:
-                loc = page.locator(sel).first
-                if loc.is_visible(timeout=3000):
-                    human_click(page, selector=sel)
-                    clicked = True
-                    print(f"  [AT Login] Boton login encontrado: {sel}")
-                    break
-            except Exception:
-                continue
-
-        if not clicked:
-            print("  [AT Login] No se encontro boton de login")
-            return False
-
-        random_delay(2.0, 3.0)
-
-        # Buscar campo de email - probamos varios selectores
-        email_selectors = [
-            'input[placeholder*="Correo"]',
-            'input[placeholder*="correo"]',
-            'input[placeholder*="email"]',
-            'input[placeholder*="mail"]',
-            'input[placeholder*="usuario"]',
-            'input[type="email"]',
-            'input[name="email"]',
-            'input[name="username"]',
-            'input[name="login"]',
-        ]
-        email_filled = False
-        for sel in email_selectors:
-            try:
-                loc = page.locator(sel).first
-                if loc.is_visible(timeout=3000):
-                    loc.click()
-                    random_delay(0.2, 0.5)
-                    page.keyboard.type(user, delay=random.randint(30, 100))
-                    email_filled = True
-                    print(f"  [AT Login] Email ingresado en: {sel}")
-                    break
-            except Exception:
-                continue
-
-        if not email_filled:
-            print("  [AT Login] No se encontro campo de email")
-            return False
-
-        random_delay(0.5, 1.0)
-
-        # Buscar campo de password
-        pw_selectors = [
-            'input[placeholder*="Contraseña"]',
-            'input[placeholder*="contraseña"]',
-            'input[placeholder*="password"]',
-            'input[placeholder*="Password"]',
-            'input[type="password"]',
-            'input[name="password"]',
-        ]
-        pw_filled = False
-        for sel in pw_selectors:
-            try:
-                loc = page.locator(sel).first
-                if loc.is_visible(timeout=3000):
-                    loc.click()
-                    random_delay(0.2, 0.5)
-                    page.keyboard.type(pw, delay=random.randint(30, 100))
-                    pw_filled = True
-                    print(f"  [AT Login] Password ingresado")
-                    break
-            except Exception:
-                continue
-
-        if not pw_filled:
-            print("  [AT Login] No se encontro campo de password")
-            return False
-
-        random_delay(0.5, 1.5)
-
-        # Click boton INGRESAR
-        submit_selectors = [
-            'text=INGRESAR',
-            'button:has-text("INGRESAR")',
-            'button:has-text("Ingresar")',
-            'a:has-text("INGRESAR")',
-            'button[type="submit"]',
-            'button:has-text("Iniciar")',
-        ]
-        for sel in submit_selectors:
-            try:
-                loc = page.locator(sel).first
-                if loc.is_visible(timeout=3000):
-                    human_click(page, selector=sel)
-                    print(f"  [AT Login] Submit clicked: {sel}")
-                    break
-            except Exception:
-                continue
-
-        # Esperar redireccion
-        random_delay(3.0, 5.0)
-        try:
-            page.wait_for_load_state('networkidle', timeout=10000)
-        except Exception:
-            pass
-
-        # Verificar si login fue exitoso - buscar indicador de sesion activa
-        try:
-            page_content = page.content().lower()
-            # Si aparece "Cerrar sesion" o "Mi cuenta" es que estamos logueados
-            if 'cerrar sesion' in page_content or 'mi cuenta' in page_content or 'logout' in page_content:
-                print(f"  [AT Login] Login exitoso - sesion detectada")
-                self._logged_in = True
-                save_cookies(ctx, "Apuesta Total")
-                return True
-            # Si sigue el modal de login, fallo
-            if 'iniciar sesion' in page_content and 'correo' in page_content:
-                print(f"  [AT Login] Login pudo fallar - modal todavia visible")
-                return False
-            # Por default asumir exito si no hay error claro
-            print(f"  [AT Login] Login completado (sin confirmacion clara)")
-            self._logged_in = True
-            save_cookies(ctx, "Apuesta Total")
-            return True
-        except Exception as e:
-            print(f"  [AT Login] Error verificando sesion: {e}")
-            return False
-
     def _init_browser_and_get_cookies(self):
-        """Brief Playwright session to bypass WAF and capture cookies + snapshot."""
+        """Playwright session: carga cookies guardadas o va ANON. Login manual via at_login_manual.py.
+        Returns (snapshot_data, page, ctx, browser) — caller must close browser when done."""
         p = sync_playwright().__enter__()
         self.playwright = p
         proxy_cfg = get_proxy()
@@ -248,10 +97,16 @@ class ApuestaTotalPlaywrightScraper:
         cookies_loaded = False
         if has_saved_cookies("Apuesta Total"):
             age = get_cookie_age("Apuesta Total")
-            if age >= 0 and age < self.COOKIE_MAX_AGE_HOURS:
-                cookies_loaded = load_cookies(ctx, "Apuesta Total")
-                if cookies_loaded:
+            cookies_loaded = load_cookies(ctx, "Apuesta Total")
+            if cookies_loaded:
+                if age >= 0:
                     print(f"  [AT Session] Cookies cargadas del disco (edad: {age:.1f}h)")
+                else:
+                    print(f"  [AT Session] Cookies cargadas del disco")
+
+        if not cookies_loaded:
+            print("  [AT Session] Sin cookies validas. Ejecuta: python scraper/at_login_manual.py")
+            print("  [AT Session] Continuando en modo ANON...")
 
         page = ctx.new_page()
         page.set_default_timeout(60000)
@@ -277,17 +132,14 @@ class ApuestaTotalPlaywrightScraper:
 
         random_delay(2.0, 3.0)
 
-        # Si no hay cookies o expiraron, intentar login
-        if not cookies_loaded:
-            print("  [AT Session] No hay cookies validas, intentando login...")
-            self._try_login(page, ctx)
-        else:
-            # Verificar si seguimos logueados revisando la pagina
+        # Verificar si las cookies siguen validas
+        if cookies_loaded:
             try:
                 page_content = page.content().lower()
                 if "iniciar sesion" in page_content or "login" in page_content[:500]:
-                    print("  [AT Session] Cookies expiradas, re-login...")
-                    self._try_login(page, ctx)
+                    print("  [AT Session] Cookies expiradas. Ejecuta: python scraper/at_login_manual.py")
+                    cookies_loaded = False
+                    self._logged_in = False
                 else:
                     print("  [AT Session] Sesion activa confirmada")
                     self._logged_in = True
@@ -314,46 +166,65 @@ class ApuestaTotalPlaywrightScraper:
         cookies = ctx.cookies()
         self._cookies = {c['name']: c['value'] for c in cookies}
 
-        page.close()
-        browser.close()
-        return snapshot_data
+        # Keep browser open for market fetch via page.evaluate(fetch())
+        return snapshot_data, page, ctx, browser
 
-    def _fetch_markets_direct(self, event_ids):
-        """Fetch market data via direct Python requests using captured cookies."""
+    def _fetch_markets_via_browser(self, page, event_ids):
+        """Fetch market data using page.evaluate(fetch()) from within the browser context.
+        This bypasses Cloudflare by making the request from the browser itself."""
         all_markets = []
         market_types_str = "|".join(self.OU_MARKET_TYPES)
-
-        session = requests.Session()
-        for name, value in self._cookies.items():
-            session.cookies.set(name, value)
-        session.headers.update({
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-            "Accept": "application/json, text/plain, */*",
-            "Referer": self.KAMBI_PAGE,
-            "Origin": self.KAMBI_BASE,
-        })
 
         for i in range(0, len(event_ids), self.BATCH_SIZE):
             batch = event_ids[i:i + self.BATCH_SIZE]
             ids_str = "|".join(batch)
             url = f"{self.KAMBI_BASE}/api/eventlist/eu/markets/all?markets={ids_str}:{market_types_str}"
-            try:
-                resp = session.get(url, timeout=20)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    if isinstance(data, list):
-                        all_markets.extend(data)
-            except Exception as e:
-                print(f"  Error batch {i//self.BATCH_SIZE}: {e}")
+
+            for attempt in range(3):
+                try:
+                    result = page.evaluate("""async (url) => {
+                        try {
+                            const resp = await fetch(url, {
+                                credentials: 'include',
+                                headers: {
+                                    'Accept': 'application/json, text/plain, */*'
+                                }
+                            });
+                            if (!resp.ok) {
+                                return { error: 'HTTP ' + resp.status, text: await resp.text().then(t => t.substring(0, 300)) };
+                            }
+                            return { data: await resp.json() };
+                        } catch (e) {
+                            return { error: e.message };
+                        }
+                    }""", url)
+
+                    if 'error' in result:
+                        print(f"  [AT WARN] Batch {i//self.BATCH_SIZE + 1} intento {attempt+1}: {result['error']}")
+                        if result.get('text'):
+                            print(f"    Detalle: {result['text'][:200]}")
+                    else:
+                        data = result.get('data')
+                        if isinstance(data, list):
+                            all_markets.extend(data)
+                        else:
+                            print(f"  [AT WARN] Batch {i//self.BATCH_SIZE + 1}: Expected list, got {type(data).__name__}")
+                        break
+                except Exception as e:
+                    print(f"  [AT ERROR] Batch {i//self.BATCH_SIZE + 1} intento {attempt+1}: {e}")
+
+                if attempt < 2:
+                    time.sleep(2 ** attempt)
 
             if (i // self.BATCH_SIZE) % 5 == 0:
                 print(f"  Procesados {min(i + self.BATCH_SIZE, len(event_ids))}/{len(event_ids)} eventos")
 
+        if not all_markets:
+            print(f"  [AT WARN] API Kambi devolvió 0 mercados para {len(event_ids)} eventos.")
         return all_markets
 
     def _normalize(self, s):
-        n = unicodedata.normalize("NFD", s.lower())
-        return n.encode("ascii", "ignore").decode("ascii")
+        return normalize_text(s)
 
     def _extract_team_name(self, market_name):
         m = re.match(r'^([^:]+):', market_name)
@@ -379,16 +250,49 @@ class ApuestaTotalPlaywrightScraper:
         return None
 
     def _process_market(self, market, ev_info, base, processed):
-        import os as _os
+        """Process a single market and return list of odds dicts (no sending)."""
         mtype = market.get("MarketType", {})
         mt_id = mtype.get("_id", "") if isinstance(mtype, dict) else ""
         mkt_name = market.get("Name", "")
 
         mercado = self._detectar_mercado(mkt_name, mt_id)
         if not mercado:
-            return 0
+            return []
 
         selections = market.get("Selections", [])
+
+        if mt_id in ("MW3W",):
+            odds_list = []
+            key_1x2 = f"{ev_info['equipo1']}_{ev_info['equipo2']}_1X2"
+            if key_1x2 in processed:
+                return []
+            processed.add(key_1x2)
+
+            for sel in selections:
+                if sel.get("IsDisabled", False):
+                    continue
+                try:
+                    odds = float(sel.get("TrueOdds", 0))
+                except (ValueError, TypeError):
+                    continue
+                if not (1.01 <= odds <= 50.0):
+                    continue
+                side = sel.get("Side")
+                name = sel.get("Name", "")
+                if side == 1:
+                    seleccion = ev_info["equipo1"]
+                elif side == 2:
+                    seleccion = "Empate"
+                elif side == 3:
+                    seleccion = ev_info["equipo2"]
+                else:
+                    seleccion = name
+                d = {**base,
+                     "mercado": "1X2", "tipo_mercado": "1X2",
+                     "cuota": odds,
+                     "seleccion": seleccion}
+                odds_list.append(d)
+            return odds_list
         pairs = {}
         for sel in selections:
             line = sel.get("Points")
@@ -419,7 +323,7 @@ class ApuestaTotalPlaywrightScraper:
             else:
                 pairs[line]['under'] = odds
 
-        count = 0
+        odds_list = []
         is_asian = (mt_id == "OU0")
         supp_mercado = "Goles - Mas/Menos"
         for line_val in sorted(pairs.keys()):
@@ -431,31 +335,30 @@ class ApuestaTotalPlaywrightScraper:
             if key in processed:
                 continue
             processed.add(key)
-
             unidad = get_unidad(mercado) or get_unidad(mercado.split(" (")[0]) or ""
-            for odds, sel_label in [(over_odds, f"M\u00e1s de"), (under_odds, f"Menos de")]:
+            team_suffix = f" ({mercado.split('(')[1]}" if "(" in mercado else ""
+            for odds, sel_label in [(over_odds, f"Más de"), (under_odds, f"Menos de")]:
+                sel_text = f"{sel_label} {line_val} {unidad}".strip()
+                if team_suffix and team_suffix not in sel_text:
+                    sel_text = f"{sel_text} {team_suffix.strip()}".strip()
                 d = {**base,
                      "mercado": mercado, "tipo_mercado": mercado,
                      "cuota": odds,
-                     "seleccion": f"{sel_label} {line_val} {unidad}".strip()}
-                print(f"  {ev_info['nombre'][:38]:38s} {mercado:28s} {d['seleccion'][:22]:22s} {odds:.2f}")
-                enviar_oportunidad(d)
-                count += 1
+                     "seleccion": sel_text}
+                odds_list.append(d)
 
-            if is_asian and line_val in (0.5, 1.5):
+            if is_asian and line_val in (0.5, 1.5) and not team_suffix:
                 skey = f"{ev_info['equipo1']}_{ev_info['equipo2']}_{supp_mercado}_{line_val}"
                 if skey not in processed:
                     processed.add(skey)
                     sunidad = get_unidad(supp_mercado) or ""
-                    for odds, sel_label in [(over_odds, "M\u00e1s de"), (under_odds, "Menos de")]:
+                    for odds, sel_label in [(over_odds, "Más de"), (under_odds, "Menos de")]:
                         d = {**base,
                              "mercado": supp_mercado, "tipo_mercado": supp_mercado,
                              "cuota": odds,
                              "seleccion": f"{sel_label} {line_val} {sunidad}".strip()}
-                        print(f"  {ev_info['nombre'][:38]:38s} {supp_mercado:28s} {d['seleccion'][:22]:22s} {odds:.2f} *")
-                        enviar_oportunidad(d)
-                        count += 1
-        return count
+                        odds_list.append(d)
+        return odds_list
 
     def ejecutar_scraping(self):
         if sync_playwright is None:
@@ -464,102 +367,116 @@ class ApuestaTotalPlaywrightScraper:
 
         url = URLS.get("ApuestaTotal", {}).get("Futbol Proximos",
             "https://www.apuestatotal.com/apuestas-deportivas/?fpath=/es-pe/spbkv3/sports/1/daily")
-        print(f"\nApuesta Total Scraper (API directa con cookies)")
+        print(f"\nApuesta Total Scraper (Playwright fetch)")
         print(f"URL: {url}")
 
-        # 1. Brief browser session for cookies + snapshot
+        # 1. Browser session for cookies + snapshot + market fetch
         print("  Estableciendo sesion...")
-        snapshot = self._init_browser_and_get_cookies()
-        if not snapshot:
-            print("  No se pudo obtener snapshot")
-            return 0
+        result = self._init_browser_and_get_cookies()
+        snapshot, page, ctx, browser = result
 
-        print(f"  Cookies capturadas: {len(self._cookies)}")
-        print(f"  Snapshot events: {len(snapshot)}")
+        try:
+            if not snapshot:
+                print("  No se pudo obtener snapshot")
+                return 0
 
-        # 2. Build events map from snapshot
-        from datetime import timezone
-        now_ts = datetime.now(timezone.utc).timestamp() * 1000
-        seven_days = 7 * 24 * 3600 * 1000
-        one_hour = 3600 * 1000
-        events_map = {}
-        footbal_ids = []
+            print(f"  Cookies capturadas: {len(self._cookies)}")
+            print(f"  Snapshot events: {len(snapshot)}")
 
-        for ev in snapshot:
-            sport_id = ev.get("SportId")
-            if str(sport_id) != "1":
-                continue
-            start = ev.get("StartEventDate")
-            if start is not None:
-                try:
-                    start_ms = int(start)
-                    if start_ms < now_ts - one_hour or start_ms > now_ts + seven_days:
-                        continue
-                except (ValueError, TypeError):
-                    pass
-            eid = ev.get("_id")
-            if not eid:
-                continue
-            participants = ev.get("Participants", [])
-            home = participants[0].get("Name", "") if len(participants) > 0 and isinstance(participants[0], dict) else ""
-            away = participants[1].get("Name", "") if len(participants) > 1 and isinstance(participants[1], dict) else ""
-            if not home or not away:
-                evname = ev.get("EventName", "")
-                parts = evname.split(" vs ")
-                if len(parts) == 2:
-                    home, away = parts[0].strip(), parts[1].strip()
-            if not home or not away:
-                continue
-            eid_str = str(eid)
-            start_ms_val = int(start) if start is not None else 0
-            events_map[eid_str] = {
-                "nombre": f"{home} vs {away}",
-                "equipo1": home,
-                "equipo2": away,
-                "liga": ev.get("LeagueName", ""),
-                "live": start_ms_val < now_ts,
+            # 2. Build events map from snapshot
+            from datetime import timezone
+            now_ts = datetime.now(timezone.utc).timestamp() * 1000
+            seven_days = 7 * 24 * 3600 * 1000
+            one_hour = 3600 * 1000
+            events_map = {}
+            footbal_ids = []
+
+            for ev in snapshot:
+                sport_id = ev.get("SportId")
+                if str(sport_id) != "1":
+                    continue
+                start = ev.get("StartEventDate")
+                if start is not None:
+                    try:
+                        start_ms = int(start)
+                        if start_ms < now_ts - one_hour or start_ms > now_ts + seven_days:
+                            continue
+                    except (ValueError, TypeError):
+                        pass
+                eid = ev.get("_id")
+                if not eid:
+                    continue
+                participants = ev.get("Participants", [])
+                home = participants[0].get("Name", "") if len(participants) > 0 and isinstance(participants[0], dict) else ""
+                away = participants[1].get("Name", "") if len(participants) > 1 and isinstance(participants[1], dict) else ""
+                if not home or not away:
+                    evname = ev.get("EventName", "")
+                    parts = evname.split(" vs ")
+                    if len(parts) == 2:
+                        home, away = parts[0].strip(), parts[1].strip()
+                if not home or not away:
+                    continue
+                eid_str = str(eid)
+                start_ms_val = int(start) if start is not None else 0
+                events_map[eid_str] = {
+                    "nombre": f"{home} vs {away}",
+                    "equipo1": home,
+                    "equipo2": away,
+                    "liga": ev.get("LeagueName", ""),
+                    "live": start_ms_val < now_ts,
+                }
+                footbal_ids.append(eid_str)
+
+            print(f"  Eventos de futbol: {len(footbal_ids)}")
+
+            # 3. Fetch markets via browser context (bypasses Cloudflare)
+            print("  Obteniendo mercados via Playwright fetch...")
+            market_data = self._fetch_markets_via_browser(page, footbal_ids)
+            print(f"  Mercados obtenidos: {len(market_data)}")
+
+            # 4. Process markets and collect all odds
+            all_odds = []
+            processed_keys = set()
+            base = {
+                "deporte": "Futbol", "casa": "Apuesta Total",
+                "fecha_hora": "", "es_pre_live": True,
+                "url_completa": url,
+                "timestamp": datetime.now().isoformat(),
             }
-            footbal_ids.append(eid_str)
 
-        print(f"  Eventos de futbol: {len(footbal_ids)}")
+            for mkt in market_data:
+                eid = str(mkt.get("EventId", ""))
+                ev_info = events_map.get(eid)
+                if not ev_info:
+                    continue
+                ev_base = {**base,
+                           "evento": ev_info["nombre"],
+                           "liga": ev_info.get("liga", ""),
+                           "es_pre_live": not ev_info.get("live", False),
+                           "participantes": [ev_info["equipo1"], ev_info["equipo2"]]}
+                odds_batch = self._process_market(mkt, ev_info, ev_base, processed_keys)
+                all_odds.extend(odds_batch)
 
-        # 3. Fetch markets via direct Python requests
-        print("  Obteniendo mercados via API directa...")
-        market_data = self._fetch_markets_direct(footbal_ids)
-        print(f"  Mercados obtenidos: {len(market_data)}")
+            print(f"  Cuotas procesadas: {len(all_odds)}")
 
-        # 4. Process markets
-        total = 0
-        processed_keys = set()
-        base = {
-            "deporte": "Futbol", "casa": "Apuesta Total",
-            "fecha_hora": "", "es_pre_live": True,
-            "url_completa": url,
-            "timestamp": datetime.now().isoformat(),
-        }
+            # 5. Send all odds in batch
+            enviar_oportunidades_batch(all_odds, batch_size=200)
 
-        def _is_live(ev_info):
-            return ev_info.get("live", False)
+            print(f"Cuotas enviadas: {len(all_odds)}")
+            return all_odds
+        finally:
+            page.close()
+            browser.close()
 
-        for mkt in market_data:
-            eid = str(mkt.get("EventId", ""))
-            ev_info = events_map.get(eid)
-            if not ev_info:
-                continue
-            ev_base = {**base,
-                       "evento": ev_info["nombre"],
-                       "liga": ev_info.get("liga", ""),
-                       "es_pre_live": not ev_info.get("live", False),
-                       "participantes": [ev_info["equipo1"], ev_info["equipo2"]]}
-            total += self._process_market(mkt, ev_info, ev_base, processed_keys)
-
-        print(f"Cuotas enviadas: {total}")
-        return total
+    def scrape(self):
+        """Interfaz BaseScraper: retorna la lista de odds recopilada."""
+        return self.ejecutar_scraping()
 
     def ejecutar_scraping_optimizado(self):
-        return self.ejecutar_scraping()
+        return self.execute()
 
 
 if __name__ == "__main__":
     s = ApuestaTotalPlaywrightScraper()
-    s.ejecutar_scraping()
+    odds = s.scrape()
+    print(f"Total: {len(odds)}")

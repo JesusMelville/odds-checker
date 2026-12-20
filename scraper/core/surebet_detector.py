@@ -1,4 +1,4 @@
-﻿import re, sys
+import re, sys
 import requests
 from datetime import datetime
 
@@ -7,10 +7,15 @@ if sys.stdout.encoding != 'utf-8':
 
 try:
     from .arbitrage_logic import arbitraje_bot
+    from .normalization import clean_evento
 except ImportError:
     import sys, os
     sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from arbitrage_logic import arbitraje_bot
+    try:
+        from core.normalization import clean_evento
+    except ImportError:
+        clean_evento = None
 
 
 class SurebetDetector:
@@ -42,6 +47,15 @@ class SurebetDetector:
         self.MAX_ROI = 20.0
 
     def _normalizar_evento(self, evento: str) -> str:
+        if not evento:
+            return ""
+        if clean_evento:
+            try:
+                ev_clean = clean_evento(evento)
+                if ev_clean:
+                    return ev_clean
+            except Exception:
+                pass
         import unicodedata
         e = evento.lower().strip()
         e = unicodedata.normalize('NFD', e)
@@ -51,7 +65,7 @@ class SurebetDetector:
         e = re.sub(r'\bvs\b', ' ', e)
         e = re.sub(r'[^a-z0-9 ]', ' ', e)
         e = re.sub(r'\s+', ' ', e).strip()
-        return "".join(sorted(e.split()))[:40]
+        return e[:40]
 
     def _normalizar_mercado(self, mercado: str) -> str:
         import unicodedata
@@ -84,9 +98,7 @@ class SurebetDetector:
 
     def _es_mercado_valido(self, mercado_original: str) -> bool:
         m = mercado_original.lower().strip()
-        if not m or len(m) < 5:
-            return False
-        if re.search(r'\b1\s*x\s*2\b', m):
+        if not m or (len(m) < 5 and m not in ("1x2",)):
             return False
         if re.search(r'\bdoble\s*oportunidad\b', m):
             return False
@@ -133,12 +145,7 @@ class SurebetDetector:
             print(f"[filtro] Rechazado: {m_orig[:60]}")
             return
 
-        # Filter e-sports/simulated events (gamertag in parentheses like "Napoli (djamik)")
         evento_original = data.get("evento", "")
-        if re.search(r'\([a-z][a-z0-9]{2,15}\)', evento_original.lower()):
-            print(f"[filtro] Rechazado e-sports: {evento_original[:60]}")
-            self._rechazados_invalidos += 1
-            return
 
         evento_key = self._normalizar_evento(evento_original)
         mercado = self._normalizar_mercado(data.get("mercado", ""))
@@ -146,15 +153,14 @@ class SurebetDetector:
         selec = str(data["seleccion"]).strip().upper()
         cuota = float(data["cuota"])
 
-        # Detect per-team market: extract team name from market string
+        # Detect per-team market: extract team name from market string (longest first to avoid subset overlap)
         team_extracted = ""
         participantes = data.get("participantes", [])
         m_lower = m_orig.lower()
         if len(participantes) >= 2:
             import unicodedata
-            for team in participantes:
-                if not team or len(team) < 2:
-                    continue
+            participantes_sorted = sorted([p for p in participantes if p and len(p) >= 2], key=lambda x: -len(x))
+            for team in participantes_sorted:
                 t_norm = unicodedata.normalize('NFD', team.lower())
                 t_norm = re.sub(r'[\u0300-\u036f]', '', t_norm)
                 t_clean = re.sub(r'[^a-z0-9 ]', ' ', t_norm).strip()
@@ -170,9 +176,8 @@ class SurebetDetector:
                 sel_upper = str(data.get("seleccion", "")).upper()
                 if len(participantes) >= 2:
                     import unicodedata
-                    for team in participantes:
-                        if not team or len(team) < 2:
-                            continue
+                    participantes_sorted = sorted([p for p in participantes if p and len(p) >= 2], key=lambda x: -len(x))
+                    for team in participantes_sorted:
                         t_norm = unicodedata.normalize('NFD', team.upper())
                         t_norm = re.sub(r'[\u0300-\u036f]', '', t_norm)
                         t_clean = re.sub(r'[^A-Z0-9 ]', ' ', t_norm).strip()
@@ -292,7 +297,7 @@ class SurebetDetector:
                                 continue
                             cuo_a = data_a["cuota"]
                             cuo_b = data_b["cuota"]
-                            if not self._son_complementarias(sel_a, sel_b):
+                            if not self._son_complementarias(sel_a, sel_b, mca, mcb):
                                 continue
                             # Reject suspicious odds: if one is >> the other, likely a data error
                             if min(cuo_a, cuo_b) > 0:
@@ -388,10 +393,16 @@ class SurebetDetector:
         return m.group(1) if m else None
 
     def _es_linea_valida(self, linea: str | None) -> bool:
-        """Accept any decimal line (2.5, 2.75, 3.0, 9.5, etc.)"""
+        """Accept only non-numeric lines (SI/NO, HOME/AWAY, 1/2) or clean binary half lines (X.5).
+        Asian quarter lines (.25, .75) and whole lines (.0) have push/split payoffs
+        and must not be calculated with standard binary 2-way arbitrage."""
         if not linea:
-            return True  # no numeric line (SI/NO, HOME/AWAY)
-        return '.' in linea
+            return True
+        try:
+            val = float(linea)
+            return round(val % 1, 2) == 0.5
+        except (ValueError, TypeError):
+            return False
 
     def _normalizar_seleccion(self, s: str) -> str:
         import unicodedata
@@ -400,11 +411,66 @@ class SurebetDetector:
         s = re.sub(r'[\u0300-\u036f]', '', s)
         return s
 
-    def _son_complementarias(self, a: str, b: str) -> bool:
+    def _extraer_scope_equipo(self, seleccion: str, mercado: str = '') -> str:
+        combined = f"{mercado} {seleccion}"
+        m = re.search(r'\(([^)]+)\)', combined)
+        if m:
+            content = self._normalizar_seleccion(m.group(1)).lower().strip()
+            if content and not re.match(r'^(goles|corners|tarjetas|tiros|1er|2do|\d+)', content):
+                return content
+        c_norm = self._normalizar_seleccion(combined).lower()
+        if re.search(r'\b(local|home|equipo 1|equipo local)\b', c_norm):
+            return 'local'
+        if re.search(r'\b(visitante|away|equipo 2|equipo visitante)\b', c_norm):
+            return 'visitante'
+        return 'general'
+
+    def _extraer_unidad(self, text: str) -> str:
+        s = (text or '').lower()
+        if re.search(r'(?:^|[^a-z])(tarjeta|tarjetas|card|cards)(?:[^a-z]|$)', s):
+            return 'tarjetas'
+        if re.search(r'(?:^|[^a-z])(corner|corners|esquina|esquinas|tiros de esquina)(?:[^a-z]|$)', s):
+            return 'corners'
+        if re.search(r'(?:^|[^a-z])(gol|goles|goal|goals)(?:[^a-z]|$)', s):
+            return 'goles'
+        if re.search(r'(?:^|[^a-z])(falta|faltas|foul|fouls)(?:[^a-z]|$)', s):
+            return 'faltas'
+        if re.search(r'(?:^|[^a-z])(punto|puntos|point|points)(?:[^a-z]|$)', s):
+            return 'puntos'
+        return ''
+
+    def _extraer_periodo(self, text: str) -> str:
+        s = (text or '').lower()
+        if re.search(r'\b(1er tiempo|1er t|1ra mitad|1a mitad|primer tiempo|1st half|first half)\b', s):
+            return '1h'
+        if re.search(r'\b(2do tiempo|2do t|2da mitad|2a mitad|segundo tiempo|2nd half|second half)\b', s):
+            return '2h'
+        return 'ft'
+
+    def _son_complementarias(self, a: str, b: str, mercado_a: str = '', mercado_b: str = '') -> bool:
         a_norm = self._normalizar_seleccion(a)
         b_norm = self._normalizar_seleccion(b)
         if a_norm == b_norm:
             return False
+
+        # STRICT: Units MUST match (NEVER pair GOLES with TARJETAS or CORNERS)
+        unit_a = self._extraer_unidad(f"{mercado_a} {a}")
+        unit_b = self._extraer_unidad(f"{mercado_b} {b}")
+        if unit_a != unit_b:
+            return False
+
+        # STRICT: Periods MUST match (NEVER pair 1er Tiempo with Full Match or 2do Tiempo)
+        period_a = self._extraer_periodo(f"{mercado_a} {a}")
+        period_b = self._extraer_periodo(f"{mercado_b} {b}")
+        if period_a != period_b:
+            return False
+
+        # STRICT: Team scopes MUST match (Local vs Visitante vs General)
+        scope_a = self._extraer_scope_equipo(a, mercado_a)
+        scope_b = self._extraer_scope_equipo(b, mercado_b)
+        if scope_a != scope_b:
+            return False
+
         for p1, p2 in self.PARES_2WAY:
             if (p1 in a_norm and p2 in b_norm) or (p2 in a_norm and p1 in b_norm):
                 if p1 in ("1", "2"):
@@ -427,14 +493,16 @@ class SurebetDetector:
             return
         self._reported.add(sig)
         roi = round((1 / suma_inv - 1) * 100, 2)
-        if roi > self.MAX_ROI:
-            self._rechazados_roi_alto += 1
+        if roi <= 0.05 or roi > self.MAX_ROI:
+            if roi > self.MAX_ROI:
+                self._rechazados_roi_alto += 1
             return
-        alertas = arbitraje_bot.validar_riesgo_reglas(casa_a, casa_b, mercado)
+        clean_mercado = mercado.split("___")[0]
+        alertas = arbitraje_bot.validar_riesgo_reglas(casa_a, casa_b, clean_mercado)
         surebet = {
             "evento": evento,
             "evento_key": self._normalizar_evento(evento),
-            "mercado": mercado,
+            "mercado": clean_mercado,
             "casa_a": casa_a, "cuota_a": cuo_a, "seleccion_a": sel_a,
             "casa_b": casa_b, "cuota_b": cuo_b, "seleccion_b": sel_b,
             "suma_inversas": round(suma_inv, 4),
@@ -443,12 +511,12 @@ class SurebetDetector:
             "alertas": alertas,
             "timestamp": datetime.now().isoformat(),
         }
-        print(f"\n🎯 SUREBET: {evento[:40]} | {casa_a} @{cuo_a} ({sel_a[:30]}) vs {casa_b} @{cuo_b} ({sel_b[:30]}) | mkt:{mercado[:30]} | ROI: {roi}%")
+        print(f"\n🎯 SUREBET: {evento[:40]} | {casa_a} @{cuo_a} ({sel_a[:30]}) vs {casa_b} @{cuo_b} ({sel_b[:30]}) | mkt:{clean_mercado[:30]} | ROI: {roi}%")
         try:
             requests.post(f"{self.backend_url}/api/surebet-detected",
-                          json=surebet, timeout=2)
+                          json=surebet, timeout=10)
         except Exception as e:
-            print(f"   ❌ Error enviando surebet: {e}")
+            print(f"   ⚠️ Error enviando surebet: {e}")
 
 
     def mostrar_estadisticas(self) -> str:

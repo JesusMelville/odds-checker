@@ -1,4 +1,4 @@
-import unicodedata, re, json, time, os
+import re, json, time, os
 from datetime import datetime
 
 try:
@@ -30,18 +30,16 @@ MARKET_MAP = {
 }
 
 
-def _normalize(s):
-    n = unicodedata.normalize("NFD", s.lower())
-    return n.encode("ascii", "ignore").decode("ascii")
+from core.normalization import normalize_text
 
 
 def _detectar_mercado(name):
     res = detectar(name, casa="Coolbet")
     if res:
         return res[0]
-    norm = _normalize(name)
+    norm = normalize_text(name)
     for key, canonical in MARKET_MAP.items():
-        if _normalize(key) in norm:
+        if normalize_text(key) in norm:
             return canonical
     return None
 
@@ -269,7 +267,7 @@ class CoolbetScraper:
                 ctx = data["_ctx"]
                 mercado = "1X2"
                 for k, v in MARKET_MAP.items():
-                    if _normalize(k) in _normalize(ctx):
+                    if normalize_text(k) in normalize_text(ctx):
                         mercado = v
                         break
 

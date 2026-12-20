@@ -16,6 +16,13 @@ _scraper_dir = os.path.dirname(os.path.abspath(__file__))
 if _scraper_dir not in sys.path:
     sys.path.insert(0, _scraper_dir)
 
+# Config singleton (config.yaml at repo root)
+try:
+    from config_loader import get_config
+    _config = get_config()
+except Exception:
+    _config = None
+
 os.environ.setdefault('PYTHONIOENCODING', 'utf-8')
 
 def load_env(env_file='.env.production'):
@@ -45,23 +52,36 @@ def setup_logging():
             h.stream = io.TextIOWrapper(h.stream.buffer, encoding='utf-8', errors='replace')
     return logger
 
-TIMEOUTS = {
-    'scrapers.scraper_doradobet': 900,
-    'scrapers.scraper_olimpobet': 600,
-    'scrapers.scraper_stake': 300,
-    'scrapers.scraper_apuesta_total_playwright': 600,
-    'scrapers.scraper_betano_v2': 300,
-    'scrapers.scraper_inkabet': 600,
-    'scrapers.scraper_rushbet': 600,
-    'scrapers.scraper_atlantic': 1800,
-    'scrapers.scraper_betsson': 600,
-    'scrapers.scraper_bet365': 600,
-    'scrapers.scraper_meridianbet': 600,
-    'scrapers.scraper_betwarriors': 600,
-    'scrapers.scraper_caliente': 600,
-    'scrapers.scraper_coolbet': 600,
-    'scrapers.scraper_tinbet': 600,
+# Mapa módulo -> nombre de casa (para activación y timeouts vía config.yaml)
+MODULE_TO_CASA = {
+    'scrapers.scraper_stake': 'Stake',
+    'scrapers.scraper_atlantic': 'Atlantic',
+    'scrapers.scraper_doradobet': 'DoradoBet',
+    'scrapers.scraper_tinbet': 'Tinbet',
+    'scrapers.scraper_olimpobet': 'OlimpoBet',
+    'scrapers.scraper_apuesta_total_playwright': 'Apuesta Total',
+    'scrapers.scraper_betano_v2': 'Betano',
+    'scrapers.scraper_inkabet': 'Inkabet',
+    'scrapers.scraper_rushbet': 'RushBet',
+    'scrapers.scraper_betsson': 'Betsson',
+    'scrapers.scraper_bet365': 'Bet365',
+    'scrapers.scraper_meridianbet': 'Meridianbet',
+    'scrapers.scraper_betwarriors': 'BetWarriors',
+    'scrapers.scraper_caliente': 'Caliente',
+    'scrapers.scraper_coolbet': 'Coolbet',
 }
+
+# Timeouts por casa desde config.yaml (defaults.timeouts), con fallback 120s
+def get_timeout(module_name: str) -> int:
+    if _config is None:
+        return 120
+    short_mod = module_name.replace('scrapers.scraper_', '').lower()
+    t = _config.get(f"defaults.timeouts.{short_mod}")
+    if t:
+        return int(t)
+    casa = MODULE_TO_CASA.get(module_name, '').lower().replace(' ', '_')
+    t = _config.get(f"defaults.timeouts.{casa}")
+    return int(t) if t else int(_config.get("defaults.timeouts.default", 120))
 
 class ControlHandler(BaseHTTPRequestHandler):
     def do_POST(self):
@@ -87,14 +107,17 @@ def start_control_server():
     except Exception as e:
         print(f"  Control API error: {e}")
 
-def run_scraper(module_name: str) -> int:
+def run_scraper(module_name: str, mode: str = "fast") -> int:
     logger = logging.getLogger(__name__)
-    timeout = TIMEOUTS.get(module_name, 120)
+    timeout = get_timeout(module_name)
+    env = os.environ.copy()
+    env["SCRAPER_MODE"] = mode
     try:
         result = subprocess.run(
             [sys.executable, '-u', '-m', module_name],
             timeout=timeout,
-            cwd=_scraper_dir
+            cwd=_scraper_dir,
+            env=env
         )
         if result.returncode != 0:
             logger.error(f"{module_name} exited with code {result.returncode}")
@@ -112,37 +135,43 @@ class ProductionManager:
         self.ciclo = 0
         self.eventos_totales = 0
         self.start_time = datetime.now()
-        self.ciclo_interval = int(os.getenv('CICLO_INTERVAL', '600'))
+        self.fast_interval = int(_config.get("production.fast_interval_seconds", 35)) if _config else 35
+        self.deep_every = int(_config.get("production.deep_interval_cycles", 6)) if _config else 6
+        self.ciclo_interval = self.fast_interval
         self.surebet_process = None
         self.backend_process = None
 
     def _esta_activa(self, nombre_casa):
-        """Check if a casa is active in casas_activas.json (with name normalization)."""
+        """Check if a casa is active (config.yaml casas.<name>.enabled)."""
+        if _config is not None:
+            casa_cfg = _config.get_casa(nombre_casa)
+            if casa_cfg:
+                return casa_cfg.get('enabled', False)
+        # Fallback: casas_activas.json
         try:
             import json, os
             cfg_path = os.path.join(os.path.dirname(__file__), 'config', 'casas_activas.json')
             with open(cfg_path, 'r', encoding='utf-8') as f:
                 cfg = json.load(f)
-            # Try exact match first, then add spaces (e.g. CamelCase -> words)
-            val = cfg.get(nombre_casa)
-            if val is not None:
-                return val
-            # CamelCase -> with spaces
-            import re
-            spaced = re.sub(r'(?<=[a-z])(?=[A-Z])', ' ', nombre_casa)
-            val = cfg.get(spaced)
-            if val is not None:
-                return val
-            # Try as-is
             return cfg.get(nombre_casa, False)
-        except:
-            return True
+        except Exception:
+            return False
 
     def execute_cycle(self):
         self.ciclo += 1
         ciclo_start = datetime.now()
+        
+        # Determinar si es ciclo profundo (Tier 2) o rápido (Tier 1)
+        is_deep_cycle = (self.ciclo % self.deep_every == 0)
+        mode = "deep" if is_deep_cycle else "fast"
+        os.environ['SCRAPER_MODE'] = mode
+
         self.logger.info("=" * 60)
-        self.logger.info(f"CICLO #{self.ciclo} - {ciclo_start.strftime('%H:%M:%S')}")
+        self.logger.info(f"CICLO #{self.ciclo} [{mode.upper()}] - {ciclo_start.strftime('%H:%M:%S')}")
+        if is_deep_cycle:
+            self.logger.info("📊 MODO TIER 2: Recolectando todas las estadísticas profundas (+50,000 cuotas)")
+        else:
+            self.logger.info("⚡ MODO TIER 1: Scraping ultra-rápido de mercados principales (1X2, Goles, BTTS, DNB)")
         self.logger.info("=" * 60)
 
         # Iniciar nuevo ciclo en backend — limpia data anterior
@@ -158,54 +187,43 @@ class ProductionManager:
         except Exception as e:
             self.logger.warning(f"No se pudo iniciar ciclo en backend: {e}")
 
-        self.logger.info("Iniciando scraping...")
+        self.logger.info(f"Iniciando scraping en modo {mode.upper()}...")
 
+        # Scrapers y batch desde config.yaml (production.sequential_first / parallel_groups)
+        sequential = _config.get("production.sequential_first", []) if _config else []
+        parallel_groups = _config.get("production.parallel_groups", []) if _config else []
+        PARALLEL_BATCH = _config.parallel_batch_size if _config else 4
 
-        scrapers = [
-            ('scrapers.scraper_olimpobet', 'OlimpoBet'),
-            ('scrapers.scraper_apuesta_total_playwright', 'Apuesta Total'),
-            ('scrapers.scraper_betano_v2', 'Betano'),
-            ('scrapers.scraper_inkabet', 'Inkabet'),
-            ('scrapers.scraper_rushbet', 'RushBet'),
-            ('scrapers.scraper_betsson', 'Betsson'),
-            ('scrapers.scraper_bet365', 'Bet365'),
-            ('scrapers.scraper_meridianbet', 'Meridianbet'),
-            ('scrapers.scraper_betwarriors', 'BetWarriors'),
-            ('scrapers.scraper_caliente', 'Caliente'),
-            ('scrapers.scraper_coolbet', 'Coolbet'),
-        ]
-
-        # Scrapers Playwright pesados se ejecutan SECUENCIALMENTE antes del batch paralelo
-        # (evita timeouts por competencia de recursos)
-        sequential = [
-            ('scrapers.scraper_stake', 'Stake'),
-            ('scrapers.scraper_atlantic', 'Atlantic'),
-            ('scrapers.scraper_doradobet', 'DoradoBet'),
-            ('scrapers.scraper_tinbet', 'Tinbet'),
-        ]
-        for module, name in sequential:
+        for module in sequential:
+            name = MODULE_TO_CASA.get(module, module)
             if self._esta_activa(name):
-                self.logger.info(f"Ejecutando {name} secuencialmente...")
-                rc = run_scraper(module)
+                self.logger.info(f"Ejecutando {name}...")
+                rc = run_scraper(module, mode=mode)
                 if rc == 0:
                     self.logger.info(f"{name} OK")
                 else:
                     self.logger.error(f"{name} FAILED (rc={rc})")
 
-        activos = [(module, name) for module, name in scrapers if self._esta_activa(name)]
-        self.logger.info(f"Lanzando {len(activos)} scrapers en paralelo...")
-        with ThreadPoolExecutor(max_workers=len(activos)) as pool:
-            futs = {pool.submit(run_scraper, module): name for module, name in activos}
-            for fut in as_completed(futs):
-                name = futs[fut]
-                rc = fut.result()
-                if rc == 0:
-                    self.logger.info(f"{name} OK")
-                else:
-                    self.logger.error(f"{name} FAILED (rc={rc})")
+        for group in parallel_groups:
+            if not isinstance(group, list):
+                continue
+            activos = [(m, MODULE_TO_CASA.get(m, m)) for m in group if self._esta_activa(MODULE_TO_CASA.get(m, m))]
+            for batch_start in range(0, len(activos), PARALLEL_BATCH):
+                batch = activos[batch_start:batch_start + PARALLEL_BATCH]
+                batch_names = [n for _, n in batch]
+                self.logger.info(f"Lanzando batch ({', '.join(batch_names)})...")
+                with ThreadPoolExecutor(max_workers=len(batch)) as pool:
+                    futs = {pool.submit(run_scraper, module, mode): name for module, name in batch}
+                    for fut in as_completed(futs):
+                        name = futs[fut]
+                        rc = fut.result()
+                        if rc == 0:
+                            self.logger.info(f"{name} OK")
+                        else:
+                            self.logger.error(f"{name} FAILED (rc={rc})")
 
         duracion = (datetime.now() - ciclo_start).total_seconds()
-        self.logger.info(f"Ciclo #{self.ciclo}: {duracion:.1f}s")
+        self.logger.info(f"Ciclo #{self.ciclo} ({mode.upper()}) completado en {duracion:.1f}s")
 
     def wait_for_next_cycle(self):
         proximo = datetime.now() + timedelta(seconds=self.ciclo_interval)

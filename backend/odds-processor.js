@@ -1,57 +1,16 @@
-const TEAM_MAP = {
-  'r.': 'real', 'atl.': 'atletico', 'athl.': 'atletico', 'd.': 'deportivo', 'n.': 'nacional',
-  'u.': 'universidad', 'ind.': 'independiente', 'sp.': 'sporting', 'sport.': 'sporting',
-  'belg.': 'belgrano', 'gim.': 'gimnasia', 'inst.': 'instituto', 'est.': 'estudiantes',
-  'col.': 'colon', 'arg.': 'argentinos', 's.': 'san', 'sa.': 'santa', 'c.': 'club',
-  'j.': 'juan', 'l.': 'los', 'la.': 'las', 'p.': 'puerto', 'sao': 'sao',
-  'pal.': 'palmeiras', 'fla.': 'flamengo', 'flu.': 'fluminense', 'san.': 'santos',
-  'cor.': 'corinthians', 'cru.': 'cruzeiro', 'gre.': 'gremio', 'int.': 'internacional',
-  'vasc.': 'vasco', 'bot.': 'botafogo', 'fort.': 'fortaleza', 'bah.': 'bahia',
-  'brag.': 'bragantino', 'cui.': 'cuiaba', 'juv.': 'juventude', 'bay.': 'bayern',
-  'lev.': 'leverkusen', 'bor.': 'borussia', 'glad.': 'gladbach', 'chel.': 'chelsea',
-  'ars.': 'arsenal', 'liv.': 'liverpool', 'manc.': 'manchester', 'tott.': 'tottenham',
-  'spurs': 'tottenham', 'wolf.': 'wolves', 'newc.': 'newcastle', 'leic.': 'leicester',
-  'ful.': 'fulham', 'brent.': 'brentford', 'bour.': 'bournemouth', 'nott.': 'nottingham',
-};
+const {
+  cleanEvento, cleanMercado, canonicalMercado, cleanTeam,
+  es1X2, esSideA, esSideB, extraerLinea,
+  esMercadoValido, esMercadoEquipo, sonComplementarias,
+  eventosSimilares, esCuotaSospechosa, extraerScopeEquipo,
+} = require('./normalization');
 
 function normalizarEvento(n) {
-  let s = n.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  for (const [abbr, full] of Object.entries(TEAM_MAP)) {
-    const re = new RegExp('\\b' + abbr.replace('.', '\\.') + '\\b', 'gi');
-    s = s.replace(re, full);
-  }
-  return s.replace(/\b(ud|fc|cf|cd|sc|ac|ad|fbc|ec|club|sociedad|asociacion|deportivo|athletic|atletico|sporting|real|union|universidad|nacional|independiente|sport|sao)\b/gi, '')
-    .replace(/\[f\]|\[m\]/g, '').replace(/vs/gi, '').replace(/[^a-z0-9\s]/g, '').replace(/\s+/g, ' ').trim();
+  return cleanEvento(n);
 }
 
 function normalizarMercado(m, tipo_mercado) {
-  const raw = (m || tipo_mercado || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  let s = raw.replace(/[^a-z0-9\s/]/g, '').replace(/\s+/g, ' ').trim();
-  s = s.replace(/ - (uefa|conmebol|concacaf|fifa|liga|primera|segunda|tercera|copa|champions|europa|sudamericana|libertadores|premier|serie|bundesliga|ligue|eredivisie|primeira|superliga|championship|league|cup|trophy|challenge|qualifiers|playoffs|clausura|apertura|final|regular|season|torneo|campeonato|division|grupo|fase|ronda|jornada|fecha|temporada)[^a-z0-9]*.*$/i, '');
-  return s || 'MERCADO';
-}
-
-function es1X2(odd) {
-  const m = (odd.mercado || odd.tipo_mercado || '').toUpperCase();
-  return m.includes('1X2') || m.includes('1 X 2');
-}
-
-function esSideA(s) {
-  if (!s) return false;
-  const key = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9\s]/g, ' ').split(/\s+/)[0] || '';
-  return /^(M|MAS|MS|OVER|OV|SI|HOME|LOCAL|1)$/.test(key);
-}
-
-function esSideB(s) {
-  if (!s) return false;
-  const key = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9\s]/g, ' ').split(/\s+/)[0] || '';
-  return /^(MENOS|MNOS|UNDER|UND|NO|AWAY|VISITANTE|2)$/.test(key);
-}
-
-function extraerLinea(s) {
-  if (!s) return null;
-  const m = s.match(/(\d+(?:\.\d+)?)/);
-  return m ? m[1] : null;
+  return cleanMercado(m || tipo_mercado || '');
 }
 
 const IGNORED_MARKETS = ['1er tiempo', '2do tiempo', 'asiatico', 'asian', 'exacto', 'exact',
@@ -61,7 +20,8 @@ function agruparPorLinea(items) {
   const grupos = new Map();
   for (const o of items) {
     const linea = extraerLinea(o.seleccion || '');
-    const key = linea || '_';
+    const scope = extraerScopeEquipo(o.seleccion || '', o.mercado || '');
+    const key = linea ? `${linea}__${scope}` : `___${scope}`;
     if (!grupos.has(key)) grupos.set(key, []);
     grupos.get(key).push(o);
   }
@@ -73,6 +33,10 @@ function procesarParLinea(sideA, sideB) {
   for (const oa of sideA) {
     for (const ob of sideB) {
       if (oa.casa === ob.casa) continue;
+      const aPre = oa.es_pre_live !== false && oa.es_pre_live !== 0 && oa.es_pre_live !== '0';
+      const bPre = ob.es_pre_live !== false && ob.es_pre_live !== 0 && ob.es_pre_live !== '0';
+      if (aPre !== bPre) continue;
+      if (!sonComplementarias(oa.seleccion, ob.seleccion, oa.mercado, ob.mercado)) continue;
       const ca = parseFloat(oa.cuota) || 0;
       const cb = parseFloat(ob.cuota) || 0;
       if (ca <= 0 || cb <= 0) continue;
@@ -89,6 +53,10 @@ function procesarParLinea(sideA, sideB) {
   for (const oa of sideA) {
     for (const ob of sideB) {
       if (oa.casa === ob.casa) continue;
+      const aPre = oa.es_pre_live !== false && oa.es_pre_live !== 0 && oa.es_pre_live !== '0';
+      const bPre = ob.es_pre_live !== false && ob.es_pre_live !== 0 && ob.es_pre_live !== '0';
+      if (aPre !== bPre) continue;
+      if (!sonComplementarias(oa.seleccion, ob.seleccion, oa.mercado, ob.mercado)) continue;
       const ca = parseFloat(oa.cuota) || 0;
       const cb = parseFloat(ob.cuota) || 0;
       if (ca <= 0 || cb <= 0) continue;
@@ -184,35 +152,227 @@ function crearGruposPorMercado(odds) {
     .sort((a, b) => a.evento.localeCompare(b.evento) || (a.mercado || '').localeCompare(b.mercado || ''));
 }
 
+function extractTeams(eventoStr) {
+  const parts = (eventoStr || '').split(/\s+vs\.?\s+|\s+-\s+|\s+v\s+/i);
+  if (parts.length >= 2) {
+    return {
+      t1: cleanTeam(parts[0]),
+      t2: cleanTeam(parts[1]),
+      raw1: parts[0].trim(),
+      raw2: parts[1].trim()
+    };
+  }
+  return null;
+}
+
+function normalizarSeleccion1X2(seleccion, oddEvento, canonicalTeams) {
+  const s = (seleccion || '').toUpperCase().trim();
+  if (/^X$/.test(s) || s === 'EMPATE' || s === 'DRAW' || s === 'TIE') return 'EMPATE';
+
+  const selClean = cleanTeam(seleccion);
+
+  if (canonicalTeams && canonicalTeams.t1 && canonicalTeams.t2) {
+    if (selClean === canonicalTeams.t1 || (canonicalTeams.t1 && selClean.includes(canonicalTeams.t1)) || (canonicalTeams.t1 && canonicalTeams.t1.includes(selClean))) {
+      return 'LOCAL';
+    }
+    if (selClean === canonicalTeams.t2 || (canonicalTeams.t2 && selClean.includes(canonicalTeams.t2)) || (canonicalTeams.t2 && canonicalTeams.t2.includes(selClean))) {
+      return 'VISITANTE';
+    }
+  }
+
+  // Check numeric 1 / 2 based on odd's own event orientation
+  const oddTeams = extractTeams(oddEvento);
+  if (oddTeams && canonicalTeams && oddTeams.t1 && oddTeams.t2) {
+    const isFlipped = oddTeams.t1 === canonicalTeams.t2 && oddTeams.t2 === canonicalTeams.t1;
+    if (/^1$/.test(s) || s === 'LOCAL' || s === 'HOME') {
+      return isFlipped ? 'VISITANTE' : 'LOCAL';
+    }
+    if (/^2$/.test(s) || s === 'VISITANTE' || s === 'AWAY') {
+      return isFlipped ? 'LOCAL' : 'VISITANTE';
+    }
+  }
+
+  if (/^1$/.test(s) || s === 'LOCAL' || s === 'HOME') return 'LOCAL';
+  if (/^2$/.test(s) || s === 'VISITANTE' || s === 'AWAY') return 'VISITANTE';
+  return null;
+}
+
+function procesarTrios1X2(allOdds) {
+  const odds1X2 = allOdds.filter(o => es1X2(o));
+  if (!odds1X2.length) return [];
+
+  const porEvento = new Map();
+  for (const odd of odds1X2) {
+    const isPreLive = odd.es_pre_live !== false && odd.es_pre_live !== 0 && odd.es_pre_live !== '0';
+    const nEv = `${normalizarEvento(odd.evento)}__${isPreLive ? 'pre' : 'live'}`;
+    if (!porEvento.has(nEv)) {
+      const teams = extractTeams(odd.evento);
+      porEvento.set(nEv, { 
+        evento: odd.evento, 
+        canonicalTeams: teams,
+        liga: odd.liga || '', 
+        deporte: odd.deporte || 'Futbol', 
+        es_pre_live: isPreLive, 
+        casas: new Map() 
+      });
+    }
+    const ev = porEvento.get(nEv);
+    if (!ev.casas.has(odd.casa)) ev.casas.set(odd.casa, { LOCAL: null, EMPATE: null, VISITANTE: null, raw: [] });
+    const casa = ev.casas.get(odd.casa);
+    const sel = normalizarSeleccion1X2(odd.seleccion, odd.evento, ev.canonicalTeams);
+    const cuota = parseFloat(odd.cuota) || 0;
+    if (cuota <= 0) continue;
+    if (sel === 'LOCAL' && (!casa.LOCAL || cuota > casa.LOCAL.cuota)) casa.LOCAL = { cuota, seleccion: odd.seleccion, casa: odd.casa, es_pre_live: isPreLive };
+    if (sel === 'EMPATE' && (!casa.EMPATE || cuota > casa.EMPATE.cuota)) casa.EMPATE = { cuota, seleccion: odd.seleccion, casa: odd.casa, es_pre_live: isPreLive };
+    if (sel === 'VISITANTE' && (!casa.VISITANTE || cuota > casa.VISITANTE.cuota)) casa.VISITANTE = { cuota, seleccion: odd.seleccion, casa: odd.casa, es_pre_live: isPreLive };
+    casa.raw.push({ seleccion: odd.seleccion, cuota, casa: odd.casa, sel, es_pre_live: isPreLive });
+  }
+
+  const trios = [];
+  for (const ev of porEvento.values()) {
+    const casasArr = Array.from(ev.casas.entries());
+
+    const casasCompletas = casasArr.filter(([, c]) => c.LOCAL && c.EMPATE && c.VISITANTE);
+
+    let bestSingleHouse = null;
+    for (const [casaName, c] of casasCompletas) {
+      const suma = (1 / c.LOCAL.cuota) + (1 / c.EMPATE.cuota) + (1 / c.VISITANTE.cuota);
+      const roi = Math.round((1 / suma - 1) * 10000) / 100;
+      if (!bestSingleHouse || suma < bestSingleHouse.suma) {
+        bestSingleHouse = {
+          casa: casaName,
+          local: { cuota: c.LOCAL.cuota, seleccion: c.LOCAL.seleccion },
+          empate: { cuota: c.EMPATE.cuota, seleccion: c.EMPATE.seleccion },
+          visitante: { cuota: c.VISITANTE.cuota, seleccion: c.VISITANTE.seleccion },
+          suma: Math.round(suma * 10000) / 10000,
+          roi, esSurebet: suma < 1.0
+        };
+      }
+    }
+
+    const allLocal = [], allEmpate = [], allVisitante = [];
+    for (const [casaName, c] of casasArr) {
+      if (c.LOCAL) allLocal.push({ ...c.LOCAL, casa: casaName });
+      if (c.EMPATE) allEmpate.push({ ...c.EMPATE, casa: casaName });
+      if (c.VISITANTE) allVisitante.push({ ...c.VISITANTE, casa: casaName });
+    }
+    allLocal.sort((a, b) => b.cuota - a.cuota);
+    allEmpate.sort((a, b) => b.cuota - a.cuota);
+    allVisitante.sort((a, b) => b.cuota - a.cuota);
+
+    let bestCrossHouse = null;
+    if (allLocal.length && allEmpate.length && allVisitante.length) {
+      let bestSuma = Infinity;
+      let bestCombo = null;
+
+      for (let i = 0; i < allLocal.length; i++) {
+        for (let j = 0; j < allEmpate.length; j++) {
+          for (let k = 0; k < allVisitante.length; k++) {
+            const altCasas = new Set([allLocal[i].casa, allEmpate[j].casa, allVisitante[k].casa]);
+            if (altCasas.size < 3) continue;
+            const altSuma = (1 / allLocal[i].cuota) + (1 / allEmpate[j].cuota) + (1 / allVisitante[k].cuota);
+            if (altSuma < bestSuma) {
+              bestSuma = altSuma;
+              bestCombo = { local: allLocal[i], empate: allEmpate[j], visitante: allVisitante[k], casas: altCasas };
+            }
+          }
+        }
+      }
+
+      if (bestCombo) {
+        const roi = Math.round((1 / bestSuma - 1) * 10000) / 100;
+        bestCrossHouse = {
+          local: { cuota: bestCombo.local.cuota, seleccion: bestCombo.local.seleccion, casa: bestCombo.local.casa },
+          empate: { cuota: bestCombo.empate.cuota, seleccion: bestCombo.empate.seleccion, casa: bestCombo.empate.casa },
+          visitante: { cuota: bestCombo.visitante.cuota, seleccion: bestCombo.visitante.seleccion, casa: bestCombo.visitante.casa },
+          suma: Math.round(bestSuma * 10000) / 10000,
+          roi, esSurebet: bestSuma < 1.0,
+          casasDistintas: 3
+        };
+      }
+    }
+
+    const mejorCross = bestCrossHouse;
+    if (!mejorCross) continue;
+
+    trios.push({
+      evento: ev.evento,
+      liga: ev.liga,
+      deporte: ev.deporte,
+      es_pre_live: ev.es_pre_live,
+      bestSingleHouse,
+      bestCrossHouse: mejorCross,
+      totalCasas: casasArr.length
+    });
+  }
+
+  trios.sort((a, b) => {
+    const roiA = a.bestCrossHouse?.roi ?? a.bestSingleHouse?.roi ?? -999;
+    const roiB = b.bestCrossHouse?.roi ?? b.bestSingleHouse?.roi ?? -999;
+    return roiB - roiA;
+  });
+
+  return trios;
+}
+
 function processAllOdds(allOdds) {
   const preLiveOdds = allOdds.filter(o => o.es_pre_live !== false);
   const liveOdds = allOdds.filter(o => o.es_pre_live === false);
 
-  const { pares: allPares } = crearPares(allOdds);
-  const { pares: preLivePares } = crearPares(preLiveOdds);
-  const { pares: livePares } = crearPares(liveOdds);
+  const preLiveEventNames = new Set(preLiveOdds.map(o => normalizarEvento(o.evento)));
+  const liveEventNames = new Set(liveOdds.map(o => normalizarEvento(o.evento)));
 
-  const groupedMarkets = crearGruposPorMercado(allOdds);
+  const { pares: allPares } = crearPares(allOdds);
+
+  const allTrios1X2 = procesarTrios1X2(allOdds);
+  const trios1X2PreLive = allTrios1X2.filter(t => t.es_pre_live);
+  const trios1X2Live = allTrios1X2.filter(t => !t.es_pre_live);
+
+  const allGrouped = crearGruposPorMercado(allOdds);
+  const groupedMarkets = allGrouped.slice(0, 2000);
   const countCasas = new Set(allOdds.map(o => o.casa)).size;
   const maxRoi = allPares.length > 0 ? Math.max(...allPares.map(p => p.roi || 0)) : 0;
 
-  const preLiveSurebets = preLivePares.filter(p => p.esSurebet);
-  const preLiveNormal = preLivePares.filter(p => !p.esSurebet);
-  const liveSurebets = livePares.filter(p => p.esSurebet);
-  const liveNormal = livePares.filter(p => !p.esSurebet);
-  const allSurebets = allPares.filter(p => p.esSurebet);
-  const allNormal = allPares.filter(p => !p.esSurebet);
-  const pairs = [...allSurebets, ...allNormal.slice(0, 200)];
+  const MAX_NORMAL_PAIRS = 500;
+
+  const preLiveSurebets = [];
+  const preLiveNormal = [];
+  const liveSurebets = [];
+  const liveNormal = [];
+
+  for (const p of allPares) {
+    const nEv = normalizarEvento(p.evento);
+    const isPre = preLiveEventNames.has(nEv);
+    if (p.esSurebet) {
+      if (isPre) preLiveSurebets.push(p); else liveSurebets.push(p);
+    } else if (preLiveNormal.length + liveNormal.length < MAX_NORMAL_PAIRS) {
+      if (isPre) preLiveNormal.push(p); else liveNormal.push(p);
+    }
+  }
+
+  const oddsPorCasa = {};
+  for (const o of allOdds) {
+    oddsPorCasa[o.casa] = (oddsPorCasa[o.casa] || 0) + 1;
+  }
+
+  const pairs = [...preLiveSurebets, ...liveSurebets, ...preLiveNormal, ...liveNormal];
 
   return {
     groupedMarkets, pairs,
-    pairsPreLive: preLivePares,
+    pairsPreLive: [...preLiveSurebets, ...preLiveNormal],
     pairsPreLiveSurebets: preLiveSurebets,
     pairsPreLiveNormal: preLiveNormal,
-    pairsLive: livePares,
+    pairsLive: [...liveSurebets, ...liveNormal],
     pairsLiveSurebets: liveSurebets,
     pairsLiveNormal: liveNormal,
-    maxRoi, countCasas, totalOdds: allOdds.length
+    trios1X2: allTrios1X2,
+    trios1X2PreLive,
+    trios1X2Live,
+    totalTrios1X2: allTrios1X2.length,
+    maxRoi, countCasas, totalOdds: allOdds.length,
+    oddsPorCasa,
+    totalPairsFound: allPares.length,
+    totalGroupedMarkets: allGrouped.length
   };
 }
 
@@ -269,5 +429,5 @@ function matchOddsForBets(bets, matchOdds) {
 
 module.exports = {
   normalizarEvento, normalizarMercado, crearPares, crearGruposPorMercado,
-  processAllOdds, matchOddsForBets, esSideA, esSideB, extraerLinea
+  procesarTrios1X2, processAllOdds, matchOddsForBets, esSideA, esSideB, extraerLinea
 };

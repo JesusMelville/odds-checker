@@ -1,16 +1,10 @@
 """OlimpoBet scraper — fetches odds via Kambi REST API directly (no Playwright)."""
-from utils.utils import enviar_oportunidad
+from utils.utils import enviar_oportunidad, enviar_oportunidades_batch
 from config.config import URLS
 from core.market_mapping import detectar, get_unidad
+from core.normalization import normalize_text
 import os, re, requests, concurrent.futures, unicodedata
 from datetime import datetime
-
-def _normalize(text: str) -> str:
-    n = text.lower().strip()
-    n = unicodedata.normalize("NFD", n)
-    n = re.sub(r"[\u0300-\u036f]", "", n)
-    n = re.sub(r"\s+", " ", n).strip()
-    return n
 
 EN_TO_ES_TEAM = {
     "belgium": "B\u00e9lgica", "switzerland": "Suiza", "algeria": "Argelia",
@@ -141,6 +135,8 @@ class OlimpoBetScraper:
             return 0
 
         # Build event map
+        from datetime import timezone
+        now_utc = datetime.now(timezone.utc).timestamp()
         events_map = {}
         for ev_wrapper in events:
             ev = ev_wrapper.get("event", ev_wrapper)
@@ -149,33 +145,63 @@ class OlimpoBetScraper:
             away = ev.get("awayName", "") or ""
             if not eid or not home or not away:
                 continue
+            is_live = (
+                ev.get("state") == "STARTED" or
+                ev.get("openForLiveBetting") is True or
+                ev.get("live", False)
+            )
+            start_str = ev.get("start")
+            if start_str and not is_live:
+                try:
+                    if isinstance(start_str, (int, float)):
+                        start_ts = start_str / 1000 if start_str > 1e11 else start_str
+                        if start_ts <= now_utc:
+                            is_live = True
+                    elif isinstance(start_str, str):
+                        dt = datetime.fromisoformat(start_str.replace("Z", "+00:00"))
+                        if dt.timestamp() <= now_utc:
+                            is_live = True
+                except Exception:
+                    pass
             events_map[eid] = {
                 "nombre": f"{home} vs {away}",
                 "equipo1": home,
                 "equipo2": away,
                 "liga": ev.get("group", ""),
-                "live": ev.get("state") == "STARTED" or ev.get("live", False),
+                "live": is_live,
             }
 
         print(f"  Eventos encontrados: {len(events_map)}")
 
-        # 2. Fetch betoffers for all events in parallel
+        mode = os.getenv("SCRAPER_MODE", "deep").lower()
         api_data = []
-        with concurrent.futures.ThreadPoolExecutor(max_workers=15) as exec:
-            futs = {exec.submit(self.session.get, BETOFFER_URL.format(eid), timeout=30): eid for eid in events_map}
-            for fut in concurrent.futures.as_completed(futs):
-                eid = futs[fut]
-                try:
-                    r = fut.result()
-                    if r.status_code == 200:
-                        bo_data = r.json()
-                        if bo_data and bo_data.get("betOffers"):
-                            bo_data["_eventId"] = eid
-                            api_data.append(bo_data)
-                    else:
-                        print(f"  [WARN] OlimpoBet betoffer fetch event {eid}: HTTP {r.status_code}")
-                except Exception as e:
-                    print(f"  [WARN] OlimpoBet betoffer fetch error event {eid}: {e}")
+
+        if mode == "fast":
+            print("  [FAST MODE] Extrayendo mercados principales de listView...")
+            for ev_wrapper in events:
+                ev = ev_wrapper.get("event", ev_wrapper)
+                eid = str(ev.get("id", ""))
+                bos = ev_wrapper.get("betOffers", [])
+                if eid and bos:
+                    api_data.append({"betOffers": bos, "_eventId": eid})
+        else:
+            print("  [DEEP MODE] Descargando todas las estadísticas de submercados...")
+            # 2. Fetch betoffers for all events in parallel
+            with concurrent.futures.ThreadPoolExecutor(max_workers=15) as exec:
+                futs = {exec.submit(self.session.get, BETOFFER_URL.format(eid), timeout=30): eid for eid in events_map}
+                for fut in concurrent.futures.as_completed(futs):
+                    eid = futs[fut]
+                    try:
+                        r = fut.result()
+                        if r.status_code == 200:
+                            bo_data = r.json()
+                            if bo_data and bo_data.get("betOffers"):
+                                bo_data["_eventId"] = eid
+                                api_data.append(bo_data)
+                        else:
+                            print(f"  [WARN] OlimpoBet betoffer fetch event {eid}: HTTP {r.status_code}")
+                    except Exception as e:
+                        print(f"  [WARN] OlimpoBet betoffer fetch error event {eid}: {e}")
 
         if not api_data:
             print("  No betoffers fetched")
@@ -192,6 +218,7 @@ class OlimpoBetScraper:
         total = 0
         processed = set()
         url = URLS.get("OlimpoBet", {}).get("Futbol", "https://www.olimpo.bet/#sports-hub/football?tab=upcoming")
+        batch = []
 
         all_bo = []
         for data in api_data:
@@ -221,27 +248,86 @@ class OlimpoBetScraper:
             ev_info = bo.get("_evInfo", {})
 
             bo_type = get_str(bo, "betOfferType", "englishName", "name")
-            if "1x2" in bo_type.lower():
-                continue
-
             outcomes = bo.get("outcomes", [])
             if len(outcomes) < 2:
                 continue
 
             crit = get_str(bo, "criterion", "englishLabel", "label")
             tipo_raw = crit
+            crit_lower = crit.lower()
+
+            # Non-1X2 criteria words that indicate half-time, props, corners, cards, etc.
+            is_non_full_match = any(w in crit_lower for w in (
+                "1.ª parte", "2.ª parte", "1ª mitad", "2ª mitad", "1ra mitad", "2da mitad",
+                "1er tiempo", "2do tiempo", "primer tiempo", "segundo tiempo", "descanso",
+                "1st half", "2nd half", "half time", "halftime",
+                "corner", "tiro", "esquina", "tarjeta", "card", "foul", "falta",
+                "sin empate", "draw no bet", "doble", "double", "handicap",
+                "primer gol", "ultimo gol", "first goal", "marcador", "correcto", "correct score"
+            ))
+
+            is_1x2 = not is_non_full_match and (
+                bo_type.lower() in ("1x2", "match result") or
+                crit_lower in ("resultado final", "match", "full time", "tiempo reglamentario", "resultado del partido", "partido", "ganador del partido", "1x2") or
+                ("match" in bo_type.lower() and "handicap" not in bo_type.lower() and "double" not in bo_type.lower())
+            )
+            if is_1x2 and len(outcomes) == 3:
+                has_lines = any(o.get("line") is not None for o in outcomes)
+                if not has_lines:
+                    base = {
+                        "evento": ev_info["nombre"], "casa": "OlimpoBet",
+                        "deporte": "Futbol", "liga": ev_info.get("liga", ""),
+                        "fecha_hora": "", "participantes": [ev_info["equipo1"], ev_info["equipo2"]],
+                        "es_pre_live": not ev_info.get("live", False), "url_completa": url,
+                        "timestamp": datetime.now().isoformat(),
+                    }
+                    sel_map = {}
+                    for o in outcomes:
+                        lbl = o.get("label", "")
+                        if not lbl:
+                            lbl = get_str(o, "type", "label")
+                        raw_odds = _parse_kambi_number(o.get("odds", 0), 0)
+                        if raw_odds < 1.01:
+                            continue
+                        if lbl in ("1", "Home", "LOCAL", "OT_ONE"):
+                            sel_map["LOCAL"] = {"cuota": raw_odds, "seleccion": ev_info["equipo1"]}
+                        elif lbl in ("X", "Draw", "EMPATE", "OT_CROSS"):
+                            sel_map["EMPATE"] = {"cuota": raw_odds, "seleccion": "Empate"}
+                        elif lbl in ("2", "Away", "VISITANTE", "OT_TWO"):
+                            sel_map["VISITANTE"] = {"cuota": raw_odds, "seleccion": ev_info["equipo2"]}
+                    if not sel_map:
+                        valid_outcomes = [o for o in outcomes if _parse_kambi_number(o.get("odds", 0), 0) >= 1.01]
+                        if len(valid_outcomes) >= 3:
+                            sel_map["LOCAL"] = {"cuota": _parse_kambi_number(valid_outcomes[0].get("odds", 0), 0), "seleccion": ev_info["equipo1"]}
+                            sel_map["EMPATE"] = {"cuota": _parse_kambi_number(valid_outcomes[1].get("odds", 0), 0), "seleccion": "Empate"}
+                            sel_map["VISITANTE"] = {"cuota": _parse_kambi_number(valid_outcomes[2].get("odds", 0), 0), "seleccion": ev_info["equipo2"]}
+                    for key, info in sel_map.items():
+                        if info["cuota"] >= 1.01:
+                            d = {**base, "mercado": "1X2", "tipo_mercado": "1X2",
+                                 "cuota": info["cuota"], "seleccion": info["seleccion"]}
+                            print(f"  {ev_info['nombre'][:40]:40s} {'1X2':30s} {info['seleccion'][:20]:20s} {info['cuota']:.2f}")
+                            batch.append(d); total += 1
+                    continue
             mercado = _detectar_mercado(crit)
             if not mercado:
                 continue
 
+            base = {
+                "evento": ev_info["nombre"], "casa": "OlimpoBet",
+                "deporte": "Futbol", "liga": ev_info.get("liga", ""),
+                "fecha_hora": "", "participantes": [ev_info["equipo1"], ev_info["equipo2"]],
+                "es_pre_live": not ev_info.get("live", False), "url_completa": url,
+                "timestamp": datetime.now().isoformat(),
+            }
+
             # Team-specific markets
-            crit_norm = _normalize(crit)
+            crit_norm = normalize_text(crit)
             team_suffix = ""
             for team_key in ("equipo1", "equipo2"):
                 team = ev_info.get(team_key, "")
                 if not team:
                     continue
-                team_norm = _normalize(team)
+                team_norm = normalize_text(team)
                 # Full match
                 if team_norm in crit_norm:
                     team_suffix = f" ({team})"
@@ -260,7 +346,7 @@ class OlimpoBetScraper:
                     if esp_name:
                         for team_key in ("equipo1", "equipo2"):
                             team = ev_info.get(team_key, "")
-                            if team and _normalize(team) == _normalize(esp_name):
+                            if team and normalize_text(team) == normalize_text(esp_name):
                                 team_suffix = f" ({team})"
                                 break
             if not team_suffix:
@@ -268,7 +354,7 @@ class OlimpoBetScraper:
                     team = ev_info.get(team_key, "")
                     if not team: continue
                     for eng_name, esp_name in EN_TO_ES_TEAM.items():
-                        if _normalize(esp_name) == _normalize(team) and _normalize(eng_name) in crit_norm:
+                        if normalize_text(esp_name) == normalize_text(team) and normalize_text(eng_name) in crit_norm:
                             team_suffix = f" ({team})"
                             break
                     if team_suffix: break
@@ -346,13 +432,15 @@ class OlimpoBetScraper:
                     d = {**base, "mercado": mercado, "tipo_mercado": bo_type,
                          "cuota": over_odds, "seleccion": sel_over}
                     print(f"  {ev_info['nombre'][:40]:40s} {mercado:30s} {sel_over[:20]:20s} {over_odds:.2f}")
-                    enviar_oportunidad(d); total += 1
+                    batch.append(d); total += 1
                 if under_odds >= 1.01:
                     d = {**base, "mercado": mercado, "tipo_mercado": bo_type,
                          "cuota": under_odds, "seleccion": sel_under}
                     print(f"  {ev_info['nombre'][:40]:40s} {mercado:30s} {sel_under[:20]:20s} {under_odds:.2f}")
-                    enviar_oportunidad(d); total += 1
+                    batch.append(d); total += 1
 
+        if batch:
+            enviar_oportunidades_batch(batch)
         return total
 
 

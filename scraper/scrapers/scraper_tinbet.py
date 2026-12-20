@@ -1,4 +1,4 @@
-import unicodedata, re, json, time, os
+import re, json, time, os
 from datetime import datetime
 
 try:

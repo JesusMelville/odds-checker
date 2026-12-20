@@ -1,0 +1,309 @@
+# Configuración centralizada de mercados por casa
+# Cada casa define qué typeIds/market names mapear a mercados canónicos
+
+defaults:
+  # Mercados bloqueados globalmente (ruido para surebets)
+  blocked_canonical:
+    - "Tiros al Arco - Mas/Menos"
+    - "Tiros al Arco 1er Tiempo - Mas/Menos"
+    - "Tiros al Arco 2do Tiempo - Mas/Menos"
+    - "Tiros al Arco Asiatico - Mas/Menos"
+    - "Marcador Exacto"
+    - "Handicap Asiatico"
+    - "Doble Oportunidad"
+
+  # TypeIds Altenar permitidos (whitelist)
+  altenar_allowed_type_ids:
+    - "1"     # 1X2
+    - "6"     # 1X2 1er tiempo
+    - "7"     # 1X2 2do tiempo
+    - "11"    # Apuesta Sin Empate (DNB)
+    - "64"    # 1er Tiempo Apuesta Sin Empate
+    - "86"    # 2do Tiempo Apuesta Sin Empate
+    - "18"    # Goles full match
+    - "68"    # Goles 1er tiempo
+    - "90"    # Goles 2do tiempo
+    - "19"    # Goles local
+    - "20"    # Goles visitante
+    - "69"    # Goles 1er tiempo local
+    - "70"    # Goles 1er tiempo visitante
+    - "91"    # Goles 2do tiempo local
+    - "92"    # Goles 2do tiempo visitante
+    - "29"    # Ambos Equipos Anotan
+    - "75"    # 1er Tiempo Ambos Equipos Anotan
+    - "95"    # 2do Tiempo Ambos Equipos Anotan
+    - "166"   # Total Córners
+    - "177"   # 1er Tiempo Total Córners
+    - "167"   # Córners local
+    - "168"   # Córners visitante
+    - "178"   # Córners 1er tiempo local
+    - "179"   # Córners 1er tiempo visitante
+    - "139"   # Total Tarjetas
+    - "152"   # 1er Tiempo Total Tarjetas
+    - "140"   # Tarjetas local
+    - "141"   # Tarjetas visitante
+    - "153"   # Tarjetas 1er tiempo local
+    - "154"   # Tarjetas 1er tiempo visitante
+
+  # TypeIds Altenar bloqueados aunque detectar() los clasifique
+  altenar_blocked_type_ids:
+    - "548"   # Intervalo/Multigoles
+    - "549"
+    - "550"
+    - "552"
+    - "553"
+
+  # Timeouts por casa (segundos)
+  timeouts:
+    default: 120
+    doradobet: 900
+    stake: 900
+    atlantic: 1800
+    olimpobet: 600
+    apuesta_total_playwright: 600
+    betano_v2: 600
+    inkabet: 600
+    rushbet: 600
+    betsson: 600
+    bet365: 600
+    meridianbet: 600
+    betwarriors: 600
+    caliente: 600
+    coolbet: 600
+    tinbet: 600
+
+  # Configuración de browser pool
+  browser_pool:
+    max_contexts: 3
+    headless: true
+    args:
+      - "--disable-blink-features=AutomationControlled"
+      - "--no-sandbox"
+      - "--disable-dev-shm-usage"
+      - "--disable-gpu"
+
+# Configuración específica por casa
+casas:
+  Apuesta Total:
+    type: "kambi_playwright"
+    enabled: true
+    kambi:
+      base_url: "https://prod20392.kmianko.com"
+      market_types:
+        - "OU0"
+        - "OU1"
+        - "OU200"
+        - "OU201"
+        - "OU249"
+        - "OU39"
+        - "OU6001"
+        - "OU1697"
+        - "OU7"
+        - "OU257"
+        - "OU615"
+        - "OU619"
+        - "OU616"
+        - "OU620"
+        - "OU630"
+        - "OU631"
+        - "OU632"
+        - "OU633"
+        - "OU640"
+        - "OU641"
+        - "OU642"
+        - "OU643"
+        - "OU650"
+        - "OU651"
+        - "OU652"
+        - "OU653"
+        - "MW3W"
+      batch_size: 80
+      cookie_max_age_hours: 12
+
+  Betano:
+    type: "dom_api_hybrid"
+    enabled: true
+    api:
+      endpoint: "https://www.betano.pe/api/betbuilderplus/event?id={bbId}&sportCode=FOOT"
+      referer: "https://www.betano.pe/"
+    markets_skip:
+      - "exacto"
+      - "exact"
+      - "correcto"
+      - "PALS"
+      - "player_props"
+
+  Stake:
+    type: "api_graphql"
+    enabled: true
+    keys:
+      "total": "Goles - Mas/Menos"
+      "total_rounds": "Goles - Mas/Menos"
+      "goles": "Goles - Mas/Menos"
+      "gol del partido": "Goles - Mas/Menos"
+      "total_asian": "Goles Asiatico - Mas/Menos"
+      "asian_total": "Goles Asiatico - Mas/Menos"
+      "home_total": "Goles - Mas/Menos"
+      "local_total": "Goles - Mas/Menos"
+      "away_total": "Goles - Mas/Menos"
+      "visitor_total": "Goles - Mas/Menos"
+      "first_half_total": "Goles 1er Tiempo - Mas/Menos"
+      "half_total": "Goles 1er Tiempo - Mas/Menos"
+      "1st_half_total": "Goles 1er Tiempo - Mas/Menos"
+      "second_half_total": "Goles 2do Tiempo - Mas/Menos"
+      "2nd_half_total": "Goles 2do Tiempo - Mas/Menos"
+      "tarjetas": "Tarjetas - Mas/Menos"
+      "esquina": "Tiros de Esquina - Mas/Menos"
+      "corner": "Tiros de Esquina - Mas/Menos"
+      "corner_total": "Tiros de Esquina - Mas/Menos"
+      "falta": "Faltas - Mas/Menos"
+      "tiro al arco": "Tiros al Arco - Mas/Menos"
+      "bothscore": "Ambos Equipos Anotan"
+      "point_totals": "Puntos - Mas/Menos"
+      "handicap": "Handicap"
+      "spread": "Handicap"
+      "asian_handicap": "Handicap Asiatico"
+      "first_half_handicap": "Handicap 1er Tiempo"
+      "second_half_handicap": "Handicap 2do Tiempo"
+      "asian_handicap_1st_half": "Handicap Asiatico 1er Tiempo"
+      "asian_handicap_2nd_half": "Handicap Asiatico 2do Tiempo"
+      "asian_total_2nd_half": "Total Asiatico 2do Tiempo"
+
+  # Altenar houses - usan config base + integration override
+  OlimpoBet:
+    type: "altenar"
+    enabled: true
+    integration: "olimpope"
+    url: "https://www.olimpo.bet/"
+
+  DoradoBet:
+    type: "altenar"
+    enabled: true
+    integration: "doradobetpe"
+    url: "https://doradobet.com/"
+
+  RushBet:
+    type: "altenar"
+    enabled: true
+    integration: "rushbetpe"
+    url: "https://www.rushbet.pe/"
+
+  Atlantic:
+    type: "altenar"
+    enabled: true
+    integration: "atlanticcitype"
+    url: "https://www.casinoatlanticcity.com/"
+
+  Inkabet:
+    type: "altenar"
+    enabled: true
+    integration: "inkabetpe"
+    url: "https://inkabet.pe/"
+
+  Betsson:
+    type: "altenar"
+    enabled: true
+    integration: "betssonpe"
+    url: "https://www.betsson.pe/"
+
+  Meridianbet:
+    type: "altenar"
+    enabled: true
+    integration: "meridianbetpe"
+    url: "https://meridianbet.pe/"
+
+  BetWarriors:
+    type: "altenar"
+    enabled: true
+    integration: "betwarriorpe"
+    url: "https://betwarrior.pe/"
+
+  Caliente:
+    type: "playwright"
+    enabled: true
+    url: "https://sports.caliente.pe/es"
+
+  Coolbet:
+    type: "altenar"
+    enabled: true
+    integration: "coolbetpe"
+    url: "https://www.coolbet.com/"
+
+  Tinbet:
+    type: "playwright"
+    enabled: true
+    url: "https://tinbet.pe/sportsbook"
+
+  Betsson:
+    type: "playwright"
+    enabled: true
+    url: "https://www.betsson.pe/es/apuestas-deportivas/futbol"
+
+  # Casas mediante scrapers Playwright/DOM
+  Bet365:
+    type: "playwright_dom"
+    enabled: true
+
+  Meridianbet:
+    type: "playwright"
+    enabled: true
+    url: "https://meridianbet.pe/es/apuestas/futbol"
+
+# Ciclo de producción
+production:
+  fast_interval_seconds: 120
+  deep_interval_cycles: 4      # Cada 4 ciclos rápidos (~8 min), ejecuta un ciclo profundo
+  interval_seconds: 120
+  parallel_batch_size: 6
+  tier1_markets:
+    - "1X2"
+    - "Goles - Mas/Menos"
+    - "Ambos Equipos Anotan"
+    - "Doble Oportunidad"
+    - "Apuesta Sin Empate"
+  sequential_first: []
+  parallel_groups:
+    - - "scrapers.scraper_betano_v2"
+      - "scrapers.scraper_inkabet"
+      - "scrapers.scraper_doradobet"
+      - "scrapers.scraper_olimpobet"
+      - "scrapers.scraper_apuesta_total_playwright"
+      - "scrapers.scraper_atlantic"
+      - "scrapers.scraper_rushbet"
+      - "scrapers.scraper_stake"
+    - - "scrapers.scraper_tinbet"
+      - "scrapers.scraper_meridianbet"
+      - "scrapers.scraper_caliente"
+      - "scrapers.scraper_betsson"
+      - "scrapers.scraper_bet365"
+
+# Backend
+backend:
+  host: "127.0.0.1"
+  port: 3000
+  cors_origin: "http://localhost:4200"
+  redis_url: "redis://localhost:6379"
+  cache_ttl_seconds: 10
+
+# Predictor (Poisson)
+predictor:
+  api_football_key_env: "API_FOOTBALL_KEY"
+  cache_ttl_minutes: 30
+  max_cache_size: 500
+  seasons: [2023, 2024, 2025, 2026]
+  top_players: 5
+  over_under_lines:
+    goles: [1.5, 2.5, 3.5]
+    corners: [6.5, 7.5, 8.5, 9.5]
+    tarjetas: [3.5, 4.5, 5.5]
+    faltas: [17.5, 18.5, 19.5]
+    offsides: [1.5, 2.5, 3.5]
+    remates: [19.5, 20.5, 21.5, 22.5]
+    remates_puerta: [6.5, 7.5, 8.5]
+
+# Surebet detector
+surebet:
+  min_roi_percent: -20.0
+  max_buffer_age_ms: 300000
+  max_events: 5000
+  poll_interval_seconds: 8

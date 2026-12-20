@@ -1,7 +1,8 @@
 from playwright.sync_api import sync_playwright
-from utils.utils import enviar_oportunidad
+from utils.utils import enviar_oportunidad, enviar_oportunidades_batch
 from config.config import URLS
 from core.market_mapping import detectar, get_unidad
+from core.normalization import normalize_text
 from config.proxy import get_proxy
 from config.stealth import create_stealth_context
 from config.human_behavior import random_delay, navigate_with_warmup
@@ -49,10 +50,24 @@ CORNER_CATEGORY_MAP = {
 }
 
 
-def _norm(t):
-    t = unicodedata.normalize("NFD", str(t).lower())
-    return re.sub(r"[\u0300-\u036f]", "", t)
+_norm = normalize_text
 
+
+def _is_event_live(event):
+    if not event or not isinstance(event, dict):
+        return False
+    if event.get('isLive') is True or event.get('inPlay') is True or event.get('isInPlay') is True:
+        return True
+    phase = str(event.get('phase', '')).upper()
+    if phase in ('LIVE', 'IN_PLAY', 'INPLAY', 'STARTED', '1H', '2H', 'HT', 'FIRST_HALF', 'SECOND_HALF'):
+        return True
+    state = str(event.get('state', '')).upper()
+    if state in ('LIVE', 'IN_PLAY', 'STARTED'):
+        return True
+    live_status = str(event.get('liveStatus', '')).upper()
+    if live_status in ('LIVE', 'IN_PLAY'):
+        return True
+    return False
 
 def _normalizar_acc_key(acc_key, participantes, fallback):
     """Map Inkabet accordion key to canonical market name.
@@ -231,11 +246,90 @@ class InkabetScraper:
                 sels_by_market.setdefault(mid, []).append(sel)
 
         total = 0
+        batch = []
 
         # Step 2: Process basic markets from events-table
         for m in mkts_all:
             mtid = m.get('marketTemplateId', '')
-            if mtid in ('MW3W', 'ESFMWINNER3W', 'ML', 'RLS', 'TR'):
+            if mtid in ('MW3W', 'ESFMWINNER3W'):
+                event_id = str(m.get('eventId', ''))
+                event = event_map.get(event_id)
+                if not event:
+                    continue
+                mid = m.get('id', '')
+                sels = sels_by_market.get(mid, [])
+                if len(sels) < 3:
+                    continue
+                parts = event.get('participants', [])
+                if parts and isinstance(parts[0], dict):
+                    p1 = parts[0].get('label', '') if len(parts) > 0 else ''
+                    p2 = parts[1].get('label', '') if len(parts) > 1 else ''
+                else:
+                    p1 = str(parts[0]) if len(parts) > 0 else ''
+                    p2 = str(parts[1]) if len(parts) > 1 else ''
+                ev_name = f"{p1} vs {p2}" if p1 and p2 else str(event.get('name', ''))
+                competition = event.get('competitionName', '')
+                sel_map = {}
+                for sel in sels:
+                    alt_label = (sel.get('alternateLabel') or sel.get('label', '') or '').strip()
+                    odds_val = None
+                    for key in ('trueOdds', 'odds', 'displayOdds'):
+                        ov = sel.get(key)
+                        if ov is not None:
+                            if isinstance(ov, dict):
+                                ov = ov.get('decimalOdds') or ov.get('decimalOddsNoComma') or ov.get('american') or ov.get('fractional')
+                            try:
+                                odds_val = float(ov)
+                                break
+                            except (ValueError, TypeError):
+                                continue
+                    if odds_val is None or odds_val < 1.01:
+                        continue
+                    al = alt_label.lower()
+                    if al in ('1', 'home', 'local', 'ganador local', 'gana local'):
+                        sel_map['LOCAL'] = {'cuota': odds_val, 'seleccion': p1 or 'Local'}
+                    elif al in ('x', 'draw', 'empate'):
+                        sel_map['EMPATE'] = {'cuota': odds_val, 'seleccion': 'Empate'}
+                    elif al in ('2', 'away', 'visitante', 'ganador visitante', 'gana visitante'):
+                        sel_map['VISITANTE'] = {'cuota': odds_val, 'seleccion': p2 or 'Visitante'}
+                if len(sel_map) < 3:
+                    sels_sorted = sorted(sels, key=lambda s: s.get('position', 0) or 0)
+                    valid = []
+                    for s in sels_sorted:
+                        for key in ('trueOdds', 'odds', 'displayOdds'):
+                            ov = s.get(key)
+                            if ov is not None:
+                                if isinstance(ov, dict):
+                                    ov = ov.get('decimalOdds') or ov.get('decimalOddsNoComma')
+                                try:
+                                    val = float(ov)
+                                    if val >= 1.01:
+                                        valid.append(val)
+                                        break
+                                except (ValueError, TypeError):
+                                    continue
+                    if len(valid) >= 3:
+                        sel_map['LOCAL'] = {'cuota': valid[0], 'seleccion': p1 or 'Local'}
+                        sel_map['EMPATE'] = {'cuota': valid[1], 'seleccion': 'Empate'}
+                        sel_map['VISITANTE'] = {'cuota': valid[2], 'seleccion': p2 or 'Visitante'}
+                if len(sel_map) < 3:
+                    continue
+                is_pre = not _is_event_live(event)
+                url_link = f"https://inkabet.pe/deportes/futbol/{competition.lower().replace(' ', '-')}"
+                for key, info in sel_map.items():
+                    d = {
+                        'evento': ev_name, 'casa': 'Inkabet', 'deporte': 'Futbol',
+                        'liga': competition, 'fecha_hora': '',
+                        'mercado': '1X2', 'tipo_mercado': '1X2',
+                        'cuota': info['cuota'], 'seleccion': info['seleccion'],
+                        'participantes': [p1, p2],
+                        'es_pre_live': is_pre, 'url_completa': url_link,
+                        'timestamp': datetime.now().isoformat(),
+                    }
+                    batch.append(d); total += 1
+                    print(f"  {ev_name[:40]:40s} {'1X2':30s} {info['seleccion'][:20]:20s} {info['cuota']:.2f}")
+                continue
+            if mtid in ('ML', 'RLS', 'TR'):
                 continue
 
             event_id = str(m.get('eventId', ''))
@@ -244,9 +338,49 @@ class InkabetScraper:
                 continue
 
             bgd = m.get('betGroupDescription', '') or ''
-            mercado = _detectar_mercado(mtid, bgd)
+            m_name = m.get('name', '') or ''
+            m_period = m.get('periodDescription', '') or m.get('period', '') or ''
+            m_type = m.get('marketTypeDescription', '') or m.get('description', '') or ''
+            full_header = f"{bgd} {m_name} {m_period} {m_type}".strip()
+
+            mercado = _detectar_mercado(mtid, full_header) or _detectar_mercado(mtid, bgd)
             if not mercado:
                 continue
+
+            # Period check: 1st half vs 2nd half
+            is_1st = (
+                str(mtid).upper().startswith(('1H', 'FH', 'HT1', 'P1')) or
+                str(m.get('period', '')).upper() in ('1H', 'FIRST_HALF', '1ST_HALF', 'P1') or
+                any(w in full_header.lower() for w in ('1er tiempo', 'primer tiempo', '1st half', '1.ª parte', '1ª mitad', '1ra mitad', '1h', 'first half'))
+            )
+            is_2nd = (
+                str(mtid).upper().startswith(('2H', 'SH', 'HT2', 'P2')) or
+                str(m.get('period', '')).upper() in ('2H', 'SECOND_HALF', '2ND_HALF', 'P2') or
+                any(w in full_header.lower() for w in ('2do tiempo', 'segundo tiempo', '2nd half', '2.ª parte', '2ª mitad', '2da mitad', '2h', 'second half'))
+            )
+
+            if is_1st:
+                if 'gol' in mercado.lower():
+                    mercado = 'Goles 1er Tiempo - Mas/Menos'
+                elif 'corner' in mercado.lower() or 'esquina' in mercado.lower():
+                    mercado = 'Tiros de Esquina 1er Tiempo - Mas/Menos'
+                elif 'tarjeta' in mercado.lower() or 'card' in mercado.lower():
+                    mercado = 'Tarjetas 1er Tiempo - Mas/Menos'
+                elif 'anotan' in mercado.lower() or 'marcan' in mercado.lower():
+                    mercado = '1er Tiempo - Ambos Equipos Anotan'
+                elif 'empate' in mercado.lower() or 'dnb' in mercado.lower():
+                    mercado = '1er Tiempo - Apuesta Sin Empate'
+            elif is_2nd:
+                if 'gol' in mercado.lower():
+                    mercado = 'Goles 2do Tiempo - Mas/Menos'
+                elif 'corner' in mercado.lower() or 'esquina' in mercado.lower():
+                    mercado = 'Tiros de Esquina 2do Tiempo - Mas/Menos'
+                elif 'tarjeta' in mercado.lower() or 'card' in mercado.lower():
+                    mercado = 'Tarjetas 2do Tiempo - Mas/Menos'
+                elif 'anotan' in mercado.lower() or 'marcan' in mercado.lower():
+                    mercado = '2do Tiempo - Ambos Equipos Anotan'
+                elif 'empate' in mercado.lower() or 'dnb' in mercado.lower():
+                    mercado = '2do Tiempo - Apuesta Sin Empate'
 
             mid = m.get('id', '')
             sels = sels_by_market.get(mid, [])
@@ -263,7 +397,7 @@ class InkabetScraper:
 
             ev_name = f"{p1} vs {p2}" if p1 and p2 else str(event.get('name', ''))
             competition = event.get('competitionName', '')
-            phase = event.get('phase', '')
+            is_pre = not _is_event_live(event)
 
             team_specific = False
             for sel in sels:
@@ -284,7 +418,7 @@ class InkabetScraper:
                 "liga": competition,
                 "fecha_hora": "",
                 "participantes": [p1, p2],
-                "es_pre_live": phase != 'LIVE',
+                "es_pre_live": is_pre,
                 "url_completa": url,
                 "timestamp": datetime.now().isoformat(),
             }
@@ -313,7 +447,7 @@ class InkabetScraper:
                     label = f"Mas de {line_value} {unidad}".strip() if sel.get('selectionTemplateId') == 'OVER' else f"Menos de {line_value} {unidad}".strip()
                     d = {**base, "mercado": mercado, "tipo_mercado": mercado,
                          "cuota": odds, "seleccion": label}
-                    enviar_oportunidad(d)
+                    batch.append(d)
                     total += 1
                 print(f"  {ev_name:35s} OU {mercado:25s} ({len(sels)} sels) line={line_value}")
 
@@ -328,7 +462,7 @@ class InkabetScraper:
                     label = "Si" if sel.get('selectionTemplateId') == 'YES' else "No"
                     d = {**base, "mercado": mercado, "tipo_mercado": mercado,
                          "cuota": odds, "seleccion": label}
-                    enviar_oportunidad(d)
+                    batch.append(d)
                     total += 1
                 print(f"  {ev_name:35s} SN {mercado:25s} ({len(sels)} sels)")
 
@@ -343,7 +477,7 @@ class InkabetScraper:
                     sn = sel.get('alternateLabel') or sel.get('label', '')
                     d = {**base, "mercado": mercado, "tipo_mercado": mercado,
                          "cuota": odds, "seleccion": sn}
-                    enviar_oportunidad(d)
+                    batch.append(d)
                     total += 1
                 print(f"  {ev_name:35s} {mercado:25s} ({len(sels)} sels) RAW")
 
@@ -414,7 +548,7 @@ class InkabetScraper:
                         "liga": competition,
                         "fecha_hora": "",
                         "participantes": [p1, p2],
-                        "es_pre_live": phase != 'LIVE',
+                        "es_pre_live": not _is_event_live(ev),
                         "url_completa": url,
                         "timestamp": datetime.now().isoformat(),
                     }
@@ -461,7 +595,7 @@ class InkabetScraper:
                                     continue
                                 label = f"Mas de {line_value} {unidad}".strip() if sel.get('selectionTemplateId') == 'OVER' else f"Menos de {line_value} {unidad}".strip()
                                 d = {**base, "mercado": acc_mercado, "tipo_mercado": acc_mercado, "cuota": odds, "seleccion": label}
-                                enviar_oportunidad(d)
+                                batch.append(d)
                                 acc_total += 1
                             print(f"  {ev_name:35s} OU {acc_mercado:25s} ({len(market_sels)} sels) line={line_value}")
                         elif has_yes and has_no and len(market_sels) >= 2:
@@ -474,7 +608,7 @@ class InkabetScraper:
                                     continue
                                 label = "Si" if sel.get('selectionTemplateId') == 'YES' else "No"
                                 d = {**base, "mercado": acc_mercado, "tipo_mercado": acc_mercado, "cuota": odds, "seleccion": label}
-                                enviar_oportunidad(d)
+                                batch.append(d)
                                 acc_total += 1
                             print(f"  {ev_name:35s} SN {acc_mercado:25s} ({len(market_sels)} sels)")
                         else:
@@ -487,11 +621,12 @@ class InkabetScraper:
                                     continue
                                 sn = sel.get('alternateLabel') or sel.get('label', '')
                                 d = {**base, "mercado": acc_mercado, "tipo_mercado": acc_mercado, "cuota": odds, "seleccion": sn}
-                                enviar_oportunidad(d)
+                                batch.append(d)
                                 acc_total += 1
                             print(f"  {ev_name:35s} {acc_mercado:25s} ({len(market_sels)} sels) RAW")
 
         total += acc_total
+        if batch: enviar_oportunidades_batch(batch)
         print(f"Cuotas adicionales (MTC/COU): {acc_total}")
         print(f"Total cuotas enviadas: {total}")
         return total

@@ -21,7 +21,7 @@ import { environment } from '../../environments/environment';
       </div>
       <div content>
         <div *ngIf="history.length > 0; else emptyHist" class="space-y-2">
-          <div *ngFor="let h of history" class="bg-slate-900/40 border border-slate-800 rounded-lg p-3 flex items-center gap-4 text-xs hover:border-slate-700 transition-all">
+          <div *ngFor="let h of history; trackBy: trackByHistory" class="bg-slate-900/40 border border-slate-800 rounded-lg p-3 flex items-center gap-4 text-xs hover:border-slate-700 transition-all">
             <div class="w-16 flex-shrink-0 text-[9px] text-slate-500 font-mono">{{ h.fecha | date:'HH:mm:ss' }}</div>
             <div class="w-8 h-8 rounded-full flex items-center justify-center text-[9px] font-black"
                  [ngClass]="{
@@ -73,4 +73,6 @@ export class HistorialPageComponent implements OnInit {
       }));
     });
   }
+
+  trackByHistory(index: number, item: any): any { return item.id || index; }
 }

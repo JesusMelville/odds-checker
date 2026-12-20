@@ -11,4 +11,4 @@ COPY . .
 
 EXPOSE 3000
 
-CMD ["node", "server_sqlite.js"]
+CMD ["node", "--max-old-space-size=4096", "server_sqlite.js"]

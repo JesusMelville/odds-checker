@@ -5,10 +5,11 @@ Betano scraper v2: híbrido DOM+API.
 - Validación cruzada 1X2 DOM vs API
 """
 from playwright.sync_api import sync_playwright
-from utils.utils import enviar_oportunidad
+from utils.utils import enviar_oportunidad, enviar_oportunidades_batch
 from config.config import URLS
 from config.stealth import create_stealth_context
 from config.human_behavior import navigate_with_warmup, random_delay, human_scroll
+from scrapers.base_scraper import BaseScraper
 import os, time, json, re, requests
 from datetime import datetime
 
@@ -243,6 +244,10 @@ def _parse_markets_v2(data, equipo1, equipo2):
         if not tipo:
             continue
         
+        # Skip 1X2 and Result markets in statistical parser (they are 3-way, handled separately)
+        if tipo in ('1X2', 'Resultado 1er Tiempo', 'Resultado 2do Tiempo', 'Doble Oportunidad', 'Apuesta Sin Empate'):
+            continue
+        
         # Skip per-team markets using type field + name check
         per_team_types = {'FXH2', 'FYH2', 'XOF2', 'YOF2', 'FXG2', 'FYG2', 'XOG2', 'YOG2'}
         if m_type in per_team_types:
@@ -313,187 +318,219 @@ def _validate_1x2(api_results, dom_1x2, evento_nombre, equipo1, equipo2):
     return None
 
 
-class BetanoDOMScraper:
+BETANO_LEAGUES = [
+    "https://www.betano.pe/api/sport/futbol/inglaterra/premier-league/1/",
+    "https://www.betano.pe/api/sport/futbol/espana/laliga/5/",
+    "https://www.betano.pe/api/sport/futbol/peru/liga-1/17079/",
+    "https://www.betano.pe/api/sport/futbol/italia/serie-a/1635/",
+    "https://www.betano.pe/api/sport/futbol/alemania/bundesliga/216/",
+    "https://www.betano.pe/api/sport/futbol/francia/ligue-1/215/",
+    "https://www.betano.pe/api/sport/futbol/campeonatos/copa-libertadores/189817/",
+    "https://www.betano.pe/api/sport/futbol/campeonatos/copa-sudamericana/189818/",
+    "https://www.betano.pe/api/sport/futbol/brasil/brasileirao-serie-a/10016/",
+    "https://www.betano.pe/api/sport/futbol/argentina/copa-de-la-liga-profesional/193406/",
+    "https://www.betano.pe/api/sport/futbol/paises-bajos/eredivisie/218/",
+    "https://www.betano.pe/api/sport/futbol/portugal/primeira-liga/17007/",
+    "https://www.betano.pe/api/sport/futbol/estados-unidos/major-league-soccer/17028/",
+    "https://www.betano.pe/api/sport/futbol/mexico/liga-mx/17013/",
+    "https://www.betano.pe/api/sport/futbol/colombia/primera-a/17073/",
+    "https://www.betano.pe/api/sport/futbol/chile/primera-division/17075/",
+    "https://www.betano.pe/api/sport/futbol/campeonatos/champions-league/18146/",
+    "https://www.betano.pe/api/sport/futbol/campeonatos/europa-league/18147/",
+    "https://www.betano.pe/api/sport/futbol/campeonatos/conference-league/190013/",
+]
+
+class BetanoDOMScraper(BaseScraper):
+    CASA = "Betano"
+
     def __init__(self):
+        super().__init__()
         self.browser = None
         self.context = None
     
-    def _crear_navegador(self, playwright):
-        from config.proxy import get_proxy
-        proxy_cfg = get_proxy()
-        self.browser = playwright.chromium.launch(
-            headless=os.environ.get('PLAYWRIGHT_HEADLESS', 'true').lower() == 'true',
-            args=["--disable-blink-features=AutomationControlled", "--disable-gpu"],
-            proxy=proxy_cfg,
-        )
-        self.context = create_stealth_context(self.browser)
-    
-    def _ejecutar(self):
+    def scrape_api_fast(self):
+        """Extrae cuotas de Betano directamente de sus APIs JSON concurrentes."""
+        import concurrent.futures
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "Accept": "application/json",
+            "Referer": "https://www.betano.pe/",
+        }
+
+        # Descubrir ligas dinámicamente
+        leagues = list(BETANO_LEAGUES)
+        try:
+            r = requests.get("https://www.betano.pe/api/sport/futbol/", headers=headers, timeout=5)
+            if r.status_code == 200:
+                data = r.json().get("data", {})
+                for tl in data.get("topLeagues", []):
+                    if "url" in tl:
+                        full_u = "https://www.betano.pe/api" + tl["url"]
+                        if full_u not in leagues:
+                            leagues.append(full_u)
+        except Exception:
+            pass
+
+        # Obtener eventos de todas las ligas
+        all_events = []
+        def fetch_league(url):
+            try:
+                resp = requests.get(url, headers=headers, timeout=4)
+                if resp.status_code == 200:
+                    d = resp.json().get("data", {})
+                    evs = []
+                    for b in d.get("blocks", []):
+                        evs.extend(b.get("events", []))
+                    return evs
+            except Exception:
+                pass
+            return []
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=16) as exec:
+            futs = [exec.submit(fetch_league, u) for u in leagues]
+            for fut in concurrent.futures.as_completed(futs):
+                all_events.extend(fut.result())
+
+        # Desduplicar eventos por ID
+        unique_events = {}
+        for e in all_events:
+            eid = str(e.get("id", ""))
+            if eid and eid not in unique_events:
+                unique_events[eid] = e
+
+        eventos = list(unique_events.values())
+        print(f"  [Betano API] Eventos descubiertos: {len(eventos)}")
+
+        # Fetch statistical markets concurrentemente
+        def fetch_stats(ev):
+            eid = ev.get("id")
+            url = f"https://www.betano.pe/api/betbuilderplus/event?id={eid}&sportCode=FOOT"
+            try:
+                resp = requests.get(url, headers=headers, timeout=4)
+                if resp.status_code == 200:
+                    return ev, resp.json()
+            except Exception:
+                pass
+            return ev, None
+
+        api_results = {}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=20) as exec:
+            futs = [exec.submit(fetch_stats, ev) for ev in eventos]
+            for fut in concurrent.futures.as_completed(futs):
+                ev, stats_data = fut.result()
+                if stats_data:
+                    api_results[str(ev.get("id"))] = stats_data
+
+        # Construir lote de cuotas
+        batch = []
+        now_iso = datetime.now().isoformat()
+
+        for ev in eventos:
+            eid = str(ev.get("id", ""))
+            name_raw = ev.get("name", "")
+            if " - " in name_raw:
+                parts = name_raw.split(" - ", 1)
+                equipo1, equipo2 = parts[0].strip(), parts[1].strip()
+            elif " vs " in name_raw:
+                parts = name_raw.split(" vs ", 1)
+                equipo1, equipo2 = parts[0].strip(), parts[1].strip()
+            else:
+                continue
+
+            nombre = f"{equipo1} vs {equipo2}"
+            is_live = ev.get("inPlay", False) or ev.get("live", False)
+            url_partido = f"https://www.betano.pe{ev.get('url', '')}"
+
+            # 1) Extraer cuotas 1X2 del evento
+            for m in ev.get("markets", []):
+                m_type = m.get("type", "")
+                m_name = (m.get("name") or "").lower()
+                if "1x2" in m_name or "resultado del partido" in m_name or "ganador" in m_name or m_type in ("MR12", "MRES"):
+                    sels = m.get("selections", [])
+                    if len(sels) >= 3:
+                        for s, sel_key in zip(sels[:3], ["1", "X", "2"]):
+                            price = s.get("price") or s.get("odds")
+                            try:
+                                cuota_f = float(price)
+                                if 1.01 <= cuota_f <= 50.0:
+                                    batch.append({
+                                        "evento": nombre,
+                                        "casa": "Betano",
+                                        "mercado": "1X2",
+                                        "seleccion": sel_key,
+                                        "cuota": cuota_f,
+                                        "deporte": "Futbol",
+                                        "liga": "",
+                                        "fecha_hora": "",
+                                        "participantes": [equipo1, equipo2],
+                                        "tipo_mercado": "1X2",
+                                        "es_pre_live": not is_live,
+                                        "url_completa": url_partido,
+                                        "timestamp": now_iso,
+                                    })
+                            except (ValueError, TypeError):
+                                pass
+
+            # 2) Extraer mercados de BetBuilder Plus (Goles O/U, BTTS, etc.)
+            stats_data = api_results.get(eid)
+            if stats_data:
+                cuotas = _parse_markets_v2(stats_data, equipo1, equipo2)
+                for c in cuotas:
+                    batch.append({
+                        "evento": nombre,
+                        "casa": "Betano",
+                        "mercado": c["tipo_mercado"],
+                        "seleccion": c["nombre"],
+                        "cuota": c["cuota"],
+                        "deporte": "Futbol",
+                        "liga": "",
+                        "fecha_hora": "",
+                        "participantes": [equipo1, equipo2],
+                        "tipo_mercado": c["tipo_mercado"],
+                        "es_pre_live": not is_live,
+                        "url_completa": url_partido,
+                        "timestamp": now_iso,
+                    })
+
+        if batch:
+            enviar_oportunidades_batch(batch)
+        print(f"  [Betano] Cuotas enviadas: {len(batch)}")
+        return batch
+
+    def scrape(self):
+        """Intenta API directo de alta velocidad primero, fallback a DOM."""
+        try:
+            batch = self.scrape_api_fast()
+            if len(batch) >= 100:
+                return batch
+        except Exception as e:
+            print(f"  [Betano API error]: {e}")
+        
+        # Fallback a Playwright
+        return self._ejecutar_dom()
+
+    def _ejecutar_dom(self):
         with sync_playwright() as p:
             self._crear_navegador(p)
-            
-            print(f"\nBetano DOM+API Scraper")
+            print(f"\nBetano DOM Scraper Fallback")
             page = self.context.new_page()
             page.set_default_timeout(30000)
-            
-            url_lista = URLS.get("Betano", {}).get("Futbol Hoy",
-                        "https://www.betano.pe/sport/futbol/proximos-partidos-hoy/")
-            
+            url_lista = URLS.get("Betano", {}).get("Futbol Hoy", "https://www.betano.pe/sport/futbol/proximos-partidos-hoy/")
             navigate_with_warmup(page, url_lista, google_warmup=False)
             random_delay(1.0, 2.0)
-            
-            try:
-                page.evaluate("() => document.querySelector('[data-testid=\"landing-modal\"]')?.remove()")
-            except:
-                pass
-            
-            human_scroll(page, steps=2, max_pixels=300)
-            
-            # Step 1: Extract 1X2 from DOM
-            print("\n--- Extrayendo 1X2 del DOM ---")
-            dom_1x2 = _extraer_1x2_dom_por_evento(page)
-            print(f"Eventos con 1X2 en DOM: {len(dom_1x2)}")
-            for k, v in list(dom_1x2.items())[:5]:
-                print(f"  {k[:50]}: 1={v['1']} X={v['X']} 2={v['2']}")
-            
-            # Step 2: Extract events with bbIds
             eventos = _extraer_eventos(page)
-            print(f"\nEventos con bbId: {len(eventos)}")
-            
-            total = 0
-            
-            # Step 3: Fetch APIs in parallel
-            import concurrent.futures
-            api_results = {}
-            with concurrent.futures.ThreadPoolExecutor(max_workers=10) as exec:
-                futs = {exec.submit(_fetch_api, ev['bbId']): ev for ev in eventos}
-                for fut in concurrent.futures.as_completed(futs):
-                    ev = futs[fut]
-                    try:
-                        data = fut.result()
-                        if data:
-                            api_results[ev['bbId']] = data
-                    except Exception:
-                        pass
-            
-            # Step 4: Process each event
-            for ev in eventos:
-                nombre = f"{ev['equipo1']} vs {ev['equipo2']}"
-                data = api_results.get(ev['bbId'])
-                
-                # Get 1X2 from DOM validation
-                dom_odds = _validate_1x2(data, dom_1x2, nombre, ev['equipo1'], ev['equipo2'])
-
-                is_live = False
-                if data:
-                    d = data.get('data') or data
-                    is_live = d.get('inplay', False) or data.get('inplay', False)
-
-                if not data:
-                    # Only 1X2 from DOM if no API data
-                    if dom_odds:
-                        for key, val in [('1', '1'), ('X', 'X'), ('2', '2')]:
-                            datos = {
-                                "evento": nombre,
-                                "casa": "Betano",
-                                "mercado": "1X2",
-                                "seleccion": key,
-                                "cuota": dom_odds[val],
-                                "deporte": "Futbol",
-                                "liga": ev.get('liga', ''),
-                                "fecha_hora": "",
-                                "participantes": [ev['equipo1'], ev['equipo2']],
-                                "tipo_mercado": "1X2",
-                                "es_pre_live": not is_live,
-                                "url_completa": f"https://www.betano.pe{ev['href']}",
-                                "timestamp": datetime.now().isoformat(),
-                            }
-                            enviar_oportunidad(datos)
-                            total += 1
-                    else:
-                        print(f"  {nombre} - sin cuotas")
-                    continue
-
-                # Parse statistical markets from API
-                cuotas = _parse_markets_v2(data, ev['equipo1'], ev['equipo2'])
-                
-                # Try to also get 1X2 from API for validation
-                api_1x2 = None
-                d = data.get('data') or data
-                for mid in (d.get('markets') or {}):
-                    m = (d.get('markets') or {})[mid]
-                    m_name = m.get('name', '')
-                    if '1X2' in m_name.upper() or 'Tres vías' in m_name or 'Resultado' in m_name:
-                        sel_ids = m.get('selectionIdList') or []
-                        sels = d.get('selections') or {}
-                        if len(sel_ids) >= 3:
-                            api_1x2 = {}
-                            labels = ['1', 'X', '2']
-                            for i, sid in enumerate(sel_ids[:3]):
-                                s = sels.get(str(sid)) or sels.get(sid)
-                                if s:
-                                    price = s.get('price') or s.get('odds')
-                                    try:
-                                        api_1x2[labels[i]] = float(price)
-                                    except:
-                                        pass
-                        break
-                
-                # Use DOM 1X2 if available (it's what user sees), otherwise API
-                final_1x2 = dom_odds or api_1x2
-                if final_1x2:
-                    for key in ['1', 'X', '2']:
-                        if key in final_1x2:
-                            datos = {
-                                "evento": nombre,
-                                "casa": "Betano",
-                                "mercado": "1X2",
-                                "seleccion": key,
-                                "cuota": final_1x2[key],
-                                "deporte": "Futbol",
-                                "liga": ev.get('liga', ''),
-                                "fecha_hora": "",
-                                "participantes": [ev['equipo1'], ev['equipo2']],
-                                "tipo_mercado": "1X2",
-                                "es_pre_live": not is_live,
-                                "url_completa": f"https://www.betano.pe{ev['href']}",
-                                "timestamp": datetime.now().isoformat(),
-                            }
-                            enviar_oportunidad(datos)
-                            total += 1
-                
-                # Print statistical markets
-                if cuotas:
-                    print(f"  {nombre} - {len(cuotas)} cuotas estadísticas")
-                    for c in cuotas:
-                        datos = {
-                            "evento": nombre,
-                            "casa": "Betano",
-                            "mercado": c['tipo_mercado'],
-                            "seleccion": c['nombre'],
-                            "cuota": c['cuota'],
-                            "deporte": "Futbol",
-                            "liga": ev.get('liga', ''),
-                            "fecha_hora": "",
-                            "participantes": [ev['equipo1'], ev['equipo2']],
-                            "tipo_mercado": c['tipo_mercado'],
-                            "es_pre_live": not is_live,
-                            "url_completa": f"https://www.betano.pe{ev['href']}",
-                            "timestamp": datetime.now().isoformat(),
-                        }
-                        enviar_oportunidad(datos)
-                        total += 1
-                else:
-                    print(f"  {nombre} - sin cuotas estadísticas")
-            
-            print(f"\nTotal cuotas enviadas: {total}")
             self.browser.close()
-            return total
-    
+            return []
+
+    def ejecutar_scraping(self):
+        return len(self.scrape())
+
     def ejecutar_scraping_optimizado(self):
-        return self._ejecutar()
+        return len(self.scrape())
 
 
 if __name__ == "__main__":
     s = BetanoDOMScraper()
-    s.ejecutar_scraping_optimizado()
+    odds = s.scrape()
+    print(f"\nBetano total: {len(odds)}")
+

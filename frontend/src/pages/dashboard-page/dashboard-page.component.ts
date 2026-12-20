@@ -1,4 +1,4 @@
-﻿import { Component, OnInit, OnDestroy } from '@angular/core';
+import { Component, OnInit, OnDestroy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
@@ -8,6 +8,8 @@ import { ScannerSectionComponent } from '../../app/components/organisms/scanner-
 import { PairsListSectionComponent } from '../../app/components/organisms/pairs-list-section/pairs-list-section.component';
 import { SurebetListComponent } from '../../app/components/organisms/surebet-list/surebet-list.component';
 import { CalculadoraSectionComponent } from '../../app/components/organisms/calculadora-section/calculadora-section.component';
+import { RatingCalculatorComponent } from '../../app/components/molecules/rating-calculator/rating-calculator.component';
+import { DutcherCalculatorComponent, DutcherItem } from '../../app/components/molecules/dutcher-calculator/dutcher-calculator.component';
 import { BancaSectionComponent } from '../../app/components/organisms/banca-section/banca-section.component';
 import { MercadosSectionComponent } from '../../app/components/organisms/mercados-section/mercados-section.component';
 import { HouseStatusComponent } from '../../app/components/atoms/house-status/house-status.component';
@@ -17,7 +19,8 @@ import { ManualCalculatorService } from '../../app/core/services/manual-calculat
 import { BancaService } from '../../app/core/services/banca.service';
 import { MERCEDES_REF, DETALLE_CASAS, COLUMNAS_MERCADOS } from '../../app/core/data/market-data';
 import { HOUSE_COLORS, CASAS_DISPONIBLES } from '../../app/core/data/house-config';
-import { Subscription } from 'rxjs';
+import { Subscription, Subject, of } from 'rxjs';
+import { debounceTime, switchMap, catchError } from 'rxjs/operators';
 import { environment } from '../../environments/environment';
 
 @Component({
@@ -25,7 +28,7 @@ import { environment } from '../../environments/environment';
   standalone: true,
   imports: [CommonModule, FormsModule, MainLayoutComponent, StatCardComponent,
     ScannerSectionComponent, PairsListSectionComponent, SurebetListComponent,
-    CalculadoraSectionComponent, BancaSectionComponent, MercadosSectionComponent, HouseStatusComponent],
+    CalculadoraSectionComponent, RatingCalculatorComponent, DutcherCalculatorComponent, BancaSectionComponent, MercadosSectionComponent, HouseStatusComponent],
   template: `
     <app-main-layout>
       <div header class="mb-10">
@@ -54,8 +57,34 @@ import { environment } from '../../environments/environment';
         <div *ngIf="activeTab === 'scanner'" class="grid grid-cols-2 sm:grid-cols-4 gap-4">
           <app-stat-card label="Partidos / Mercados" [value]="totalOdds" colorClass="text-blue-400"></app-stat-card>
           <app-stat-card label="Casas Detectadas" [value]="countCasas" colorClass="text-emerald-400"></app-stat-card>
-          <app-stat-card label="Mercados Overlap" [value]="groupedMarkets.length" colorClass="text-purple-400"></app-stat-card>
-          <app-stat-card label="Ciclo Actual" [value]="'#' + currentCycleId" colorClass="text-amber-400"></app-stat-card>
+          <app-stat-card label="Mercados Overlap" [value]="totalGroupedMarkets" colorClass="text-purple-400"></app-stat-card>
+          <div class="bg-slate-900/80 border border-slate-700 rounded-xl p-3 flex items-center justify-between">
+            <div class="relative">
+              <button (click)="toggleCycleSelector()"
+                      class="text-[10px] bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-1.5 rounded-lg font-black uppercase tracking-widest transition-all border border-slate-700">
+                Ciclo #{{ currentCycleId }}
+              </button>
+              <div *ngIf="showCycleSelector" class="absolute z-50 right-0 mt-1 w-72 bg-slate-800 border border-slate-600 rounded-lg shadow-xl max-h-60 overflow-y-auto">
+                <div *ngFor="let c of cycleHistory; trackBy: trackByIndex" (click)="selectCycle(c.id)"
+                     class="px-4 py-2.5 hover:bg-emerald-500/20 cursor-pointer flex justify-between items-center border-b border-slate-700"
+                     [ngStyle]="c.id === currentCycleId ? {'background-color': 'rgba(16, 185, 129, 0.1)'} : {}">
+                  <div>
+                    <span class="text-white text-sm font-bold">#{{ c.id }}</span>
+                    <span class="text-slate-500 text-xs ml-2">{{ c.started_at | date:'short' }}</span>
+                  </div>
+                  <div class="text-right">
+                    <span class="text-emerald-400 text-xs font-bold">{{ c.odds_count }} odds</span>
+                    <span class="text-slate-500 text-xs ml-1">{{ c.casas_count }} casas</span>
+                  </div>
+                </div>
+                <div *ngIf="cycleHistory.length === 0" class="text-slate-500 text-xs text-center py-4">Sin historial</div>
+              </div>
+            </div>
+            <button (click)="triggerCycle()" [disabled]="cargandoCiclo"
+                    class="text-[10px] bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white px-3 py-1.5 rounded-lg font-black uppercase tracking-widest transition-all">
+              {{ cargandoCiclo ? 'Actualizando...' : 'Actualizar' }}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -98,7 +127,7 @@ import { environment } from '../../environments/environment';
           <div class="bg-slate-900/50 border border-slate-700 rounded-2xl p-6">
             <h3 class="text-sm font-black text-slate-400 uppercase tracking-wider mb-4">Odds por Casa</h3>
             <div class="space-y-2">
-              <div *ngFor="let casa of oddsPorCasa" class="flex items-center gap-3">
+              <div *ngFor="let casa of oddsPorCasa; trackBy: trackByNombre" class="flex items-center gap-3">
                 <span class="text-xs font-bold w-28 truncate" [style.color]="houseColors[casa.nombre]">{{ casa.nombre }}</span>
                 <div class="flex-1 h-4 bg-slate-800 rounded-full overflow-hidden">
                   <div class="h-full rounded-full transition-all" [style.width.%]="casa.pct" [style.background-color]="houseColors[casa.nombre]"></div>
@@ -111,7 +140,7 @@ import { environment } from '../../environments/environment';
           <div class="bg-slate-900/50 border border-slate-700 rounded-2xl p-6">
             <h3 class="text-sm font-black text-slate-400 uppercase tracking-wider mb-4">Top Surebets Recientes</h3>
             <div *ngIf="topSurebets.length === 0" class="text-slate-600 text-sm text-center py-4">Sin surebets detectados</div>
-            <div *ngFor="let sb of topSurebets" class="flex items-center justify-between bg-slate-800/50 rounded-lg px-4 py-3 mb-2">
+            <div *ngFor="let sb of topSurebets; trackBy: trackByEvento" class="flex items-center justify-between bg-slate-800/50 rounded-lg px-4 py-3 mb-2">
               <div class="flex-1">
                 <p class="text-white text-sm font-bold">{{ sb.evento }}</p>
                 <p class="text-slate-500 text-xs">{{ sb.mercado }} | {{ sb.casaA }} vs {{ sb.casaB }}</p>
@@ -125,7 +154,7 @@ import { environment } from '../../environments/environment';
           <div class="bg-slate-900/50 border border-slate-700 rounded-2xl p-6">
             <h3 class="text-sm font-black text-slate-400 uppercase tracking-wider mb-4">Estado de Casas</h3>
             <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
-              <div *ngFor="let h of houseStatuses" class="flex items-center gap-2 bg-slate-800/50 rounded-lg px-3 py-2">
+              <div *ngFor="let h of houseStatuses; trackBy: trackByNombre" class="flex items-center gap-2 bg-slate-800/50 rounded-lg px-3 py-2">
                 <span class="w-2 h-2 rounded-full" [style.background-color]="h.color" [class.animate-pulse]="h.active"></span>
                 <span class="text-xs font-bold" [class.text-white]="h.active" [class.text-slate-600]="!h.active">{{ h.name }}</span>
               </div>
@@ -134,36 +163,107 @@ import { environment } from '../../environments/environment';
         </div>
 
         <div *ngIf="activeTab === 'scanner' || activeTab === 'surebets'" class="mb-4">
-          <input [(ngModel)]="searchQuery" placeholder="Buscar por nombre de evento..."
-                 class="w-full bg-slate-800 border border-slate-600 rounded-lg px-4 py-2.5 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 transition text-sm" />
+          <div class="relative">
+            <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+            <input [(ngModel)]="searchQuery"
+                   [placeholder]="activeTab === 'scanner' ? 'Buscar partido o mercado...' : 'Buscar surebet por evento...'"
+                   class="w-full bg-slate-800 border border-slate-600 rounded-lg pl-10 pr-4 py-2.5 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 transition text-sm" />
+          </div>
         </div>
 
-        <div class="flex justify-end items-center gap-2 mb-4">
-          <div class="relative">
-            <button (click)="toggleCycleSelector()"
-                    class="text-[10px] bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-1.5 rounded-lg font-black uppercase tracking-widest transition-all border border-slate-700">
-              Ciclo #{{ currentCycleId }}
+        <!-- TRIOS 1X2 (arriba del scanner) -->
+        <div *ngIf="activeTab === 'scanner' && trios1X2.length > 0" class="mb-6">
+          <div class="flex items-center justify-between mb-3">
+            <div class="flex items-center gap-3">
+              <h3 class="text-sm font-black text-emerald-400 uppercase tracking-wider">Trios 1X2</h3>
+              <span class="text-[10px] font-bold text-emerald-400 bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 rounded-full">{{ trios1X2.length }} eventos</span>
+            </div>
+            <button *ngIf="trios1X2.length > triosShowCount" (click)="triosShowCount = triosShowCount + 20"
+                    class="text-[10px] text-emerald-500 hover:text-emerald-400 font-bold uppercase transition-colors">
+              Ver más ({{ trios1X2.length - triosShowCount }} restantes)
             </button>
-            <div *ngIf="showCycleSelector" class="absolute z-50 right-0 mt-1 w-72 bg-slate-800 border border-slate-600 rounded-lg shadow-xl max-h-60 overflow-y-auto">
-               <div *ngFor="let c of cycleHistory" (click)="selectCycle(c.id)"
-                    class="px-4 py-2.5 hover:bg-emerald-500/20 cursor-pointer flex justify-between items-center border-b border-slate-700"
-                    [ngStyle]="c.id === currentCycleId ? {'background-color': 'rgba(16, 185, 129, 0.1)'} : {}">
-                <div>
-                  <span class="text-white text-sm font-bold">#{{ c.id }}</span>
-                  <span class="text-slate-500 text-xs ml-2">{{ c.started_at | date:'short' }}</span>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div *ngFor="let trio of trios1X2 | slice:0:triosShowCount; trackBy: trackByTrio"
+                 class="bg-slate-900/60 border rounded-xl p-4 transition-all"
+                 [class]="trioEditando === trio.evento ? 'border-amber-500/50' : 'border-slate-700/50 hover:border-emerald-500/30'">
+              <div class="flex items-center justify-between mb-3">
+                <div class="flex-1 min-w-0">
+                  <p class="text-white text-sm font-bold truncate">{{ trio.evento }}</p>
+                  <p class="text-[10px] text-slate-500">{{ trio.liga }} · {{ trio.totalCasas }} casas</p>
+                  <span *ngIf="trioCorregido(trio)" class="inline-block mt-1 px-1.5 py-0.5 text-[9px] font-bold uppercase rounded bg-amber-500/20 text-amber-400 border border-amber-500/30">
+                    Corregido
+                  </span>
                 </div>
-                <div class="text-right">
-                  <span class="text-emerald-400 text-xs font-bold">{{ c.odds_count }} odds</span>
-                  <span class="text-slate-500 text-xs ml-1">{{ c.casas_count }} casas</span>
+                <div *ngIf="trio.bestCrossHouse" class="ml-3 flex-shrink-0">
+                  <span class="text-xs font-black font-mono" [class.text-emerald-400]="trioRoi(trio) >= 0" [class.text-rose-400]="trioRoi(trio) < 0">
+                    {{ trioRoi(trio) >= 0 ? '+' : '' }}{{ trioRoi(trio) }}%
+                  </span>
                 </div>
               </div>
-              <div *ngIf="cycleHistory.length === 0" class="text-slate-500 text-xs text-center py-4">Sin historial</div>
+
+              <!-- Trio display: normal -->
+              <div *ngIf="trioEditando !== trio.evento" class="grid grid-cols-3 gap-2">
+                <div class="bg-slate-800/60 rounded-lg p-2 border border-slate-700/30 text-center">
+                  <p class="text-[9px] text-emerald-500 uppercase font-bold mb-0.5">Local</p>
+                  <p class="text-white text-[10px] font-bold truncate" *ngIf="trio.bestCrossHouse">{{ trio.bestCrossHouse.local.casa }}</p>
+                  <p class="text-emerald-400 text-base font-black font-mono" *ngIf="trio.bestCrossHouse">{{ trio.bestCrossHouse.local.cuota }}</p>
+                </div>
+                <div class="bg-slate-800/60 rounded-lg p-2 border border-slate-700/30 text-center">
+                  <p class="text-[9px] text-amber-500 uppercase font-bold mb-0.5">Empate</p>
+                  <p class="text-white text-[10px] font-bold truncate" *ngIf="trio.bestCrossHouse">{{ trio.bestCrossHouse.empate.casa }}</p>
+                  <p class="text-amber-400 text-base font-black font-mono" *ngIf="trio.bestCrossHouse">{{ trio.bestCrossHouse.empate.cuota }}</p>
+                </div>
+                <div class="bg-slate-800/60 rounded-lg p-2 border border-slate-700/30 text-center">
+                  <p class="text-[9px] text-blue-500 uppercase font-bold mb-0.5">Visitante</p>
+                  <p class="text-white text-[10px] font-bold truncate" *ngIf="trio.bestCrossHouse">{{ trio.bestCrossHouse.visitante.casa }}</p>
+                  <p class="text-blue-400 text-base font-black font-mono" *ngIf="trio.bestCrossHouse">{{ trio.bestCrossHouse.visitante.cuota }}</p>
+                </div>
+              </div>
+
+              <!-- Trio edit mode -->
+              <div *ngIf="trioEditando === trio.evento" class="grid grid-cols-3 gap-2 mb-3">
+                <div class="bg-slate-800/60 rounded-lg p-2 border border-amber-500/40 text-center">
+                  <p class="text-[9px] text-emerald-500 uppercase font-bold mb-0.5">Local</p>
+                  <input type="number" step="0.01" [(ngModel)]="trioEditLocal"
+                         class="w-full bg-slate-950 border border-emerald-500/40 rounded p-1 text-emerald-400 text-sm font-black font-mono text-center focus:outline-none focus:border-emerald-400" />
+                </div>
+                <div class="bg-slate-800/60 rounded-lg p-2 border border-amber-500/40 text-center">
+                  <p class="text-[9px] text-amber-500 uppercase font-bold mb-0.5">Empate</p>
+                  <input type="number" step="0.01" [(ngModel)]="trioEditEmpate"
+                         class="w-full bg-slate-950 border border-amber-500/40 rounded p-1 text-amber-400 text-sm font-black font-mono text-center focus:outline-none focus:border-amber-400" />
+                </div>
+                <div class="bg-slate-800/60 rounded-lg p-2 border border-amber-500/40 text-center">
+                  <p class="text-[9px] text-blue-500 uppercase font-bold mb-0.5">Visitante</p>
+                  <input type="number" step="0.01" [(ngModel)]="trioEditVisitante"
+                         class="w-full bg-slate-950 border border-blue-500/40 rounded p-1 text-blue-400 text-sm font-black font-mono text-center focus:outline-none focus:border-blue-400" />
+                </div>
+              </div>
+              <div *ngIf="trioEditando === trio.evento" class="text-[10px] text-slate-400 mb-2 text-center">
+                ROI con corrección: <span class="font-bold" [class]="trioEditROI() >= 0 ? 'text-emerald-400' : 'text-red-400'">{{ trioEditROI() }}%</span>
+              </div>
+              <div *ngIf="trioEditando === trio.evento" class="grid grid-cols-2 gap-2 mb-2">
+                <button (click)="guardarTrioCorreccion(trio)" class="bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold py-1.5 rounded-lg uppercase transition-all">
+                  Guardar
+                </button>
+                <button (click)="trioEditando = null" class="bg-slate-700 hover:bg-slate-600 text-slate-300 text-[10px] font-bold py-1.5 rounded-lg uppercase transition-all">
+                  Cancelar
+                </button>
+              </div>
+
+              <div class="flex items-center justify-between mt-2 pt-2 border-t border-slate-700/30">
+                <p class="text-[9px] text-slate-500">Suma: {{ trioSuma(trio) }}</p>
+                <div class="flex gap-1">
+                  <button (click)="iniciarTrioEdicion(trio, $event)" class="text-[9px] bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/30 px-2 py-1 rounded font-bold uppercase transition-all">
+                    Corregir
+                  </button>
+                  <button (click)="calcularTrio(trio)" class="text-[9px] bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1 rounded font-bold uppercase transition-all">
+                    Calcular
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
-          <button (click)="triggerCycle()" [disabled]="cargandoCiclo"
-                  class="text-[10px] bg-slate-800 hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed text-slate-300 px-3 py-1.5 rounded-lg font-black uppercase tracking-widest transition-all border border-slate-700">
-            {{ cargandoCiclo ? 'Actualizando...' : 'Actualizar' }}
-          </button>
         </div>
 
         <app-scanner-section *ngIf="activeTab === 'scanner'"
@@ -172,7 +272,7 @@ import { environment } from '../../environments/environment';
           [pairsPreLiveNormal]="pairsPreLiveNormal"
           [pairsLiveSurebets]="pairsLiveSurebets"
           [pairsLiveNormal]="pairsLiveNormal"
-          [preLiveCount]="pairsPreLive.length"
+          [preLiveCount]="totalPairsFound"
           [liveCount]="pairsLive.length"
           [totalOdds]="totalOdds"
           [casasConOdds]="casasConOdds"
@@ -188,32 +288,35 @@ import { environment } from '../../environments/environment';
 
         <div *ngIf="activeTab === 'surebets'" class="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div class="lg:col-span-8">
-            <app-surebet-list></app-surebet-list>
-            <div class="mb-8 mt-8">
-              <app-pairs-list-section
-                [pairs]="pairs"
-                [selectedPair]="selectedOdd"
-                [houseColors]="houseColors"
-                (onSelectPair)="onSelectOdd($event)">
-              </app-pairs-list-section>
-            </div>
+            <app-surebet-list [todasLasCasas]="casasDisponibles"></app-surebet-list>
           </div>
-          <div class="lg:col-span-4">
-            <app-house-status></app-house-status>
+          <div class="lg:col-span-4 space-y-6">
+            <app-pairs-list-section
+              [pairs]="pairs"
+              [selectedPair]="selectedOdd"
+              [houseColors]="houseColors"
+              (onSelectPair)="onSelectOdd($event)">
+            </app-pairs-list-section>
           </div>
         </div>
 
-        <app-calculadora-section *ngIf="activeTab === 'calculadora'"
-          [calcValues]="manualCalcService.manualCalc"
-          [resultado]="manualCalcService.manualCalc.resultado"
-          [manualApostado]="manualCalcService.manualApostado"
-          [mensajeApuesta]="manualCalcService.mensajeManualApuesta"
-          [errorApuesta]="manualCalcService.errorManualApuesta"
-          [casasDisponibles]="casasDisponibles"
-          [houseColors]="houseColors"
-          (onCalcValues)="manualCalcService.calcManual($event)"
-          (onApostar)="manualCalcService.apostarManual()">
-        </app-calculadora-section>
+        <div *ngIf="activeTab === 'calculadora'" class="space-y-6">
+          <app-calculadora-section
+            [calcValues]="manualCalcService.manualCalc"
+            [resultado]="manualCalcService.manualCalc.resultado"
+            [manualApostado]="manualCalcService.manualApostado"
+            [mensajeApuesta]="manualCalcService.mensajeManualApuesta"
+            [errorApuesta]="manualCalcService.errorManualApuesta"
+            [casasDisponibles]="casasDisponibles"
+            [houseColors]="houseColors"
+            (onCalcValues)="calcValuesHandler($event)"
+            (onApostar)="manualCalcService.apostarManual()">
+          </app-calculadora-section>
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <app-rating-calculator></app-rating-calculator>
+            <app-dutcher-calculator [item]="dutcherItem" (onCalculate)="calcValuesHandler($event)"></app-dutcher-calculator>
+          </div>
+        </div>
 
         <app-banca-section *ngIf="activeTab === 'banca'"
           [pnlStats]="bancaService.pnlStats"
@@ -266,6 +369,10 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   pairsLive: any[] = [];
   pairsLiveSurebets: any[] = [];
   pairsLiveNormal: any[] = [];
+  totalPairsFound = 0;
+  totalGroupedMarkets = 0;
+  trios1X2: any[] = [];
+  totalTrios1X2 = 0;
 
   casasConOdds: { nombre: string; grupos: any[]; eventos: number }[] = [];
 
@@ -286,8 +393,16 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   showCycleSelector = false;
 
   loadingError = '';
+  triosShowCount = 8;
+  trioEditando: string | null = null;
+  trioEditLocal: number = 0;
+  trioEditEmpate: number = 0;
+  trioEditVisitante: number = 0;
+  dutcherItem: DutcherItem | null = null;
 
   private intervals: any[] = [];
+  private oddsSub?: Subscription;
+  private loadTrigger$ = new Subject<number | void>();
 
   constructor(
     private oddsService: OddsService,
@@ -298,29 +413,28 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   ) {}
 
   ngOnInit() {
-    this.loadProcessed();
-    this.loadCycleInfo();
-    this.bancaService.loadAccounts();
-
-    this.oddsService.odds$.subscribe(() => {
-      this.loadProcessed();
-    });
-
-    this.cargarStatsSurebets();
-    this.bancaService.cargarPnl();
-    this.bancaService.cargarDetallePnl();
-    this.intervals.push(setInterval(() => this.cargarStatsSurebets(), 10000));
-    this.intervals.push(setInterval(() => this.bancaService.cargarPnl(), 30000));
-    this.intervals.push(setInterval(() => this.bancaService.cargarDetallePnl(), 30000));
-    this.intervals.push(setInterval(() => this.loadProcessed(), 30000));
-  }
-
-  loadProcessed() {
-    this.processing = true;
-    this.loadingMessage = 'Procesando odds en backend...';
-    this.loadingError = '';
-    this.http.get<any>(`${environment.apiUrl}/api/odds/processed`).subscribe({
+    this.oddsSub = this.loadTrigger$.pipe(
+      debounceTime(400),
+      switchMap((cycleId) => {
+        this.processing = true;
+        this.loadingMessage = 'Procesando odds en backend...';
+        const cid = cycleId || this.currentCycleId;
+        const url = cid
+          ? `${environment.apiUrl}/api/odds/processed?cycle_id=${cid}`
+          : `${environment.apiUrl}/api/odds/processed`;
+        return this.http.get<any>(url).pipe(
+          catchError((err) => of({ _hasError: true, error: err }))
+        );
+      })
+    ).subscribe({
       next: (data) => {
+        this.processing = false;
+        if (data && data._hasError) {
+          const err = data.error;
+          this.loadingError = 'Error procesando odds: ' + (err?.status ? `HTTP ${err.status} - ${err.statusText || 'Error de red'}` : (err?.message || 'Error de conexión'));
+          return;
+        }
+        this.loadingError = '';
         this.totalOdds = data.totalOdds || 0;
         this.countCasas = data.countCasas || 0;
         this.groupedMarkets = data.groupedMarkets || [];
@@ -331,14 +445,34 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
         this.pairsLive = data.pairsLive || [];
         this.pairsLiveSurebets = data.pairsLiveSurebets || [];
         this.pairsLiveNormal = data.pairsLiveNormal || [];
+        this.totalPairsFound = data.totalPairsFound || this.pairs.length;
+        this.totalGroupedMarkets = data.totalGroupedMarkets || this.groupedMarkets.length;
+        this.trios1X2 = data.trios1X2PreLive || data.trios1X2 || [];
+        this.totalTrios1X2 = data.totalTrios1X2 || this.trios1X2.length;
         this.buildCasasConOdds(data.groupedMarkets || []);
-        this.processing = false;
-      },
-      error: (e) => {
-        this.loadingError = 'Error procesando odds: ' + (e.message || 'desconocido');
-        this.processing = false;
       }
     });
+
+    // Initial load
+    this.loadProcessed();
+    this.loadCycleInfo();
+    this.bancaService.loadAccounts();
+
+    // Listen to socket batch updates (throttled via loadTrigger$)
+    this.intervals.push(this.oddsService.odds$.subscribe(() => {
+      this.loadProcessed();
+    }));
+
+    this.cargarStatsSurebets();
+    this.bancaService.cargarPnl();
+    this.bancaService.cargarDetallePnl();
+    this.intervals.push(setInterval(() => this.cargarStatsSurebets(), 10000));
+    this.intervals.push(setInterval(() => this.bancaService.cargarPnl(), 30000));
+    this.intervals.push(setInterval(() => this.bancaService.cargarDetallePnl(), 30000));
+  }
+
+  loadProcessed(cycleId?: number) {
+    this.loadTrigger$.next(cycleId);
   }
 
   private buildCasasConOdds(groupedMarkets: any[]) {
@@ -399,6 +533,10 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
         this.pairsLive = data.pairsLive || [];
         this.pairsLiveSurebets = data.pairsLiveSurebets || [];
         this.pairsLiveNormal = data.pairsLiveNormal || [];
+        this.totalPairsFound = data.totalPairsFound || this.pairs.length;
+        this.totalGroupedMarkets = data.totalGroupedMarkets || this.groupedMarkets.length;
+        this.trios1X2 = data.trios1X2PreLive || data.trios1X2 || [];
+        this.totalTrios1X2 = data.totalTrios1X2 || this.trios1X2.length;
         this.buildCasasConOdds(data.groupedMarkets || []);
       },
       error: () => {}
@@ -458,6 +596,14 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
     }
   }
 
+  calcValuesHandler(data: any) {
+    if (data?.isThreeWay) {
+      this.manualCalcService.calcManual3Way(data);
+    } else {
+      this.manualCalcService.calcManual(data);
+    }
+  }
+
   get oddsPorCasa(): { nombre: string; count: number; pct: number }[] {
     const mapa = new Map<string, number>();
     for (const g of this.groupedMarkets) {
@@ -482,7 +628,96 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
     }));
   }
 
+  trackByNombre(index: number, item: any): string { return item.nombre || item.name || index; }
+  trackByIndex(index: number): number { return index; }
+  trackByEvento(index: number, item: any): string { return item.evento || index; }
+  trackByTrio(index: number, item: any): string { return `${item.evento}|${item.bestCrossHouse?.local?.casa || ''}|${item.bestCrossHouse?.empate?.casa || ''}|${item.bestCrossHouse?.visitante?.casa || ''}`; }
+
+  calcularTrio(trio: any) {
+    this.activeTab = 'calculadora';
+    const ch = trio.bestCrossHouse || trio.bestSingleHouse;
+    if (ch) {
+      this.manualCalcService.calcManual3Way({
+        casaA: ch.local?.casa || '', cuotaA: ch.local?.cuota || 0,
+        seleccionA: 'Local',
+        casaB: ch.empate?.casa || '', cuotaB: ch.empate?.cuota || 0,
+        seleccionB: 'Empate',
+        casaC: ch.visitante?.casa || '', cuotaC: ch.visitante?.cuota || 0,
+        seleccionC: 'Visitante',
+        montoTotal: 100,
+        evento: trio.evento
+      });
+    }
+  }
+
+  private trioCorrectionKey(trio: any): string {
+    return `trio_corr_${trio.evento}`;
+  }
+
+  trioCorregido(trio: any): boolean {
+    return !!localStorage.getItem(this.trioCorrectionKey(trio));
+  }
+
+  trioRoi(trio: any): number {
+    const saved = this.getTrioSaved(trio);
+    if (saved) {
+      const suma = (1 / saved.local) + (1 / saved.empate) + (1 / saved.visitante);
+      return parseFloat(((1 - suma) * 100).toFixed(2));
+    }
+    return trio.bestCrossHouse?.roi || 0;
+  }
+
+  trioSuma(trio: any): string {
+    const saved = this.getTrioSaved(trio);
+    if (saved) {
+      return ((1 / saved.local) + (1 / saved.empate) + (1 / saved.visitante)).toFixed(4);
+    }
+    return trio.bestCrossHouse?.suma || '';
+  }
+
+  private getTrioSaved(trio: any): { local: number; empate: number; visitante: number } | null {
+    const saved = localStorage.getItem(this.trioCorrectionKey(trio));
+    if (saved) {
+      try { return JSON.parse(saved); } catch {}
+    }
+    return null;
+  }
+
+  iniciarTrioEdicion(trio: any, event: Event) {
+    event.stopPropagation();
+    const ch = trio.bestCrossHouse || trio.bestSingleHouse;
+    if (!ch) return;
+    const saved = this.getTrioSaved(trio);
+    this.trioEditando = trio.evento;
+    this.trioEditLocal = saved?.local || ch.local?.cuota || 0;
+    this.trioEditEmpate = saved?.empate || ch.empate?.cuota || 0;
+    this.trioEditVisitante = saved?.visitante || ch.visitante?.cuota || 0;
+  }
+
+  trioEditROI(): number {
+    if (this.trioEditLocal <= 0 || this.trioEditEmpate <= 0 || this.trioEditVisitante <= 0) return 0;
+    const suma = (1 / this.trioEditLocal) + (1 / this.trioEditEmpate) + (1 / this.trioEditVisitante);
+    return parseFloat(((1 - suma) * 100).toFixed(2));
+  }
+
+  guardarTrioCorreccion(trio: any) {
+    if (this.trioEditLocal <= 0 || this.trioEditEmpate <= 0 || this.trioEditVisitante <= 0) return;
+    const data = { local: this.trioEditLocal, empate: this.trioEditEmpate, visitante: this.trioEditVisitante, fecha: new Date().toISOString() };
+    localStorage.setItem(this.trioCorrectionKey(trio), JSON.stringify(data));
+    const ch = trio.bestCrossHouse || trio.bestSingleHouse;
+    if (ch) {
+      ch.local.cuota = this.trioEditLocal;
+      ch.empate.cuota = this.trioEditEmpate;
+      ch.visitante.cuota = this.trioEditVisitante;
+      const suma = (1 / this.trioEditLocal) + (1 / this.trioEditEmpate) + (1 / this.trioEditVisitante);
+      ch.suma = suma.toFixed(4);
+      ch.roi = parseFloat(((1 - suma) * 100).toFixed(2));
+    }
+    this.trioEditando = null;
+  }
+
   ngOnDestroy() {
+    this.oddsSub?.unsubscribe();
     this.intervals.forEach(clearInterval);
   }
 }

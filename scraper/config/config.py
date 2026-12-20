@@ -1,8 +1,9 @@
 # scraper/config.py
+import os
 API_URL = "http://127.0.0.1:3000/api/update-odds"
 
 # OddsAPI (Reemplazo para OlimpoBet + otros operadores)
-ODDSAPI_KEY = "d36b5b91adce27ff67b99a04bfce8c7f"
+ODDSAPI_KEY = os.environ.get("ODDSAPI_KEY", "")
 ODDSAPI_BASE = "https://api.the-odds-api.com/v4"
 
 # Configuración del Navegador

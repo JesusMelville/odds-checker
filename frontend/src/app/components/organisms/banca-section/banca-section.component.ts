@@ -51,7 +51,7 @@ import { HouseStatusComponent } from '../../atoms/house-status/house-status.comp
             <p class="text-slate-400 text-sm">Capital Total: <span class="text-emerald-400 font-black font-mono text-lg">S/ {{ totalCapital | number:'1.2-2' }}</span></p>
           </div>
           <div *ngIf="accounts.length > 0; else emptyAccts">
-            <div *ngFor="let acct of accounts" class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 bg-slate-800/50 rounded-xl mb-3 border border-slate-700/50">
+            <div *ngFor="let acct of accounts; trackBy: trackById" class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 bg-slate-800/50 rounded-xl mb-3 border border-slate-700/50">
               <div class="flex items-center gap-4">
                 <div class="w-10 h-10 rounded-full bg-emerald-500/20 flex items-center justify-center">
                   <span class="text-emerald-400 font-black text-sm">{{ acct.casa.charAt(0) }}</span>
@@ -82,7 +82,7 @@ import { HouseStatusComponent } from '../../atoms/house-status/house-status.comp
             <button (click)="onRefreshDetalle.emit()" class="text-[9px] text-slate-500 hover:text-slate-300 uppercase font-black tracking-widest transition-colors">⟳ Actualizar</button>
           </div>
           <div *ngIf="pnlDetalle.length > 0; else emptyPnl">
-            <div *ngFor="let ap of pnlDetalle" class="flex items-center justify-between gap-2 p-3 bg-slate-800/50 rounded-xl mb-2 border border-slate-700/50">
+            <div *ngFor="let ap of pnlDetalle; trackBy: trackByApuesta" class="flex items-center justify-between gap-2 p-3 bg-slate-800/50 rounded-xl mb-2 border border-slate-700/50">
               <div class="min-w-0 flex-1">
                 <p class="text-xs font-bold text-white truncate">{{ ap.evento }}</p>
                 <p class="text-[9px] text-slate-500">{{ ap.casa_a }} &#64;{{ ap.cuota_a }} vs {{ ap.casa_b }} &#64;{{ ap.cuota_b }} | {{ ap.mercado }}</p>
@@ -108,7 +108,6 @@ import { HouseStatusComponent } from '../../atoms/house-status/house-status.comp
         </div>
       </div>
       <div class="lg:col-span-4 space-y-4">
-        <app-house-status></app-house-status>
         <app-account-form
           *ngIf="showFormCuenta"
           [casasDisponibles]="casasDisponibles"
@@ -140,4 +139,7 @@ export class BancaSectionComponent {
   @Output() onCancelAccount = new EventEmitter<void>();
   @Output() onMarkResult = new EventEmitter<any>();
   @Output() onDeleteBet = new EventEmitter<any>();
+
+  trackById(index: number, item: any): any { return item.id || index; }
+  trackByApuesta(index: number, item: any): any { return item.id || index; }
 }

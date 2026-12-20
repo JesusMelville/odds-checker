@@ -7,30 +7,29 @@ import { CommonModule } from '@angular/common';
   imports: [CommonModule],
   template: `
     <div [class]="esSurebet
-      ? 'bg-gradient-to-br from-rose-950 to-slate-900 border-2 border-rose-500/50 rounded-xl p-4 cursor-pointer hover:border-rose-400/80 transition-all shadow-lg shadow-rose-500/10'
-      : 'bg-gradient-to-br from-slate-900 to-slate-800 border border-emerald-500/30 rounded-xl p-4 cursor-pointer hover:border-emerald-500/60 transition-all'"
+      ? 'bg-gradient-to-br from-rose-950/80 to-slate-900 border border-rose-500/60 rounded-xl p-3 cursor-pointer hover:border-rose-400 hover:bg-rose-950/90 transition-all shadow-md group'
+      : 'bg-gradient-to-br from-slate-900/90 to-slate-800/80 border border-slate-700/60 hover:border-emerald-500/50 hover:bg-slate-800 rounded-xl p-3 cursor-pointer transition-all shadow-sm group'"
       (click)="onSelect.emit(pair)">
-      <div class="flex justify-between items-start mb-3">
-        <div class="min-w-0 flex-1">
-          <p class="font-black text-white text-sm truncate">{{ evento }}</p>
-          <p class="text-xs text-slate-400 mt-0.5">{{ mercado }}</p>
+      <div class="flex justify-between items-start mb-2">
+        <div class="min-w-0 flex-1 mr-1">
+          <p class="font-bold text-white text-xs truncate group-hover:text-emerald-300 transition-colors" [title]="evento">{{ evento }}</p>
+          <p class="text-[10px] text-slate-400 truncate mt-0.5" [title]="mercado">{{ mercado }}</p>
         </div>
         <span *ngIf="esSurebet"
-              class="text-xs bg-rose-500/20 text-rose-400 px-3 py-1.5 rounded-lg font-black ml-2 flex-shrink-0"
-              title="Suma de inversas: {{ sumaInversas | number:'1.4-4' }}">
-          +{{ roi }}% ROI
+              class="text-[9px] bg-rose-500/20 text-rose-400 px-1.5 py-0.5 rounded font-black ml-1 flex-shrink-0 font-mono">
+          +{{ roi }}%
         </span>
       </div>
-      <div class="grid grid-cols-2 gap-3">
-        <div class="bg-slate-950/60 border border-slate-700/80 rounded-xl p-3">
-          <p [style.color]="colorCasaA" class="text-xs uppercase font-bold tracking-wide">{{ casaA }}</p>
-          <p class="text-2xl font-black text-emerald-400 font-mono">{{ cuotaA | number:'1.2-2' }}</p>
-          <p class="text-sm text-white mt-0.5 font-medium truncate">{{ seleccion1 }}</p>
+      <div class="grid grid-cols-2 gap-2">
+        <div class="bg-slate-950/70 border border-slate-800/80 rounded-lg p-2 text-center">
+          <p [style.color]="colorCasaA" class="text-[10px] uppercase font-black truncate tracking-wide mb-0.5">{{ casaA }}</p>
+          <p class="text-base font-black text-emerald-400 font-mono">{{ cuotaA | number:'1.2-2' }}</p>
+          <p class="text-[10px] text-slate-400 mt-0.5 truncate" [title]="seleccion1">{{ seleccion1 }}</p>
         </div>
-        <div class="bg-slate-950/60 border border-slate-700/80 rounded-xl p-3">
-          <p [style.color]="colorCasaB" class="text-xs uppercase font-bold tracking-wide">{{ casaB }}</p>
-          <p class="text-2xl font-black text-emerald-400 font-mono">{{ cuotaB | number:'1.2-2' }}</p>
-          <p class="text-sm text-white mt-0.5 font-medium truncate">{{ seleccion2 }}</p>
+        <div class="bg-slate-950/70 border border-slate-800/80 rounded-lg p-2 text-center">
+          <p [style.color]="colorCasaB" class="text-[10px] uppercase font-black truncate tracking-wide mb-0.5">{{ casaB }}</p>
+          <p class="text-base font-black text-emerald-400 font-mono">{{ cuotaB | number:'1.2-2' }}</p>
+          <p class="text-[10px] text-slate-400 mt-0.5 truncate" [title]="seleccion2">{{ seleccion2 }}</p>
         </div>
       </div>
     </div>

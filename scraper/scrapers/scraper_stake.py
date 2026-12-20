@@ -1,11 +1,13 @@
 """Stake scraper — fetches odds via browser (API interception + DOM fallback)."""
 from playwright.sync_api import sync_playwright
-from utils.utils import enviar_oportunidad
+from utils.utils import enviar_oportunidad, enviar_oportunidades_batch
 from config.config import URLS
 from core.market_mapping import detectar_key, get_unidad
+from core.normalization import normalize_text
 from config.proxy import get_proxy
 from config.stealth import create_stealth_context
 from config.human_behavior import navigate_with_warmup
+from scrapers.base_scraper import BaseScraper
 import os, unicodedata, re, json
 from datetime import datetime
 
@@ -46,8 +48,11 @@ STAKE_KEYS = {
 }
 
 
-class StakeScraper:
+class StakeScraper(BaseScraper):
+    CASA = "Stake"
+
     def __init__(self):
+        super().__init__()
         pass
 
     def _fallback_dom_extract(self, page):
@@ -127,8 +132,9 @@ class StakeScraper:
                 if isinstance(j, dict):
                     all_api_data.append(j)
                     evs = j.get("events", [])
-                    if evs and len(evs) > len(events_data[0].get("events", [])) if events_data[0] else True:
-                        events_data[0] = j
+                    if evs and isinstance(evs, list) and isinstance(evs[0], dict):
+                        if len(evs) > len(events_data[0].get("events", [])) if events_data[0] else True:
+                            events_data[0] = j
             except:
                 pass
 
@@ -147,14 +153,16 @@ class StakeScraper:
 
         # API success
         if events_data[0] and len(events_data[0].get("events", [])) > 0:
-            page.close()
-            browser.close()
-            return events_data[0]
+            evs_sample = events_data[0].get("events", [])
+            if evs_sample and isinstance(evs_sample[0], dict):
+                page.close()
+                browser.close()
+                return events_data[0]
 
         # Fallback: try prematch-by-tournaments from captured APIs
         for resp_data in all_api_data:
             evs = resp_data.get("events", [])
-            if evs and len(evs) > 0:
+            if evs and isinstance(evs, list) and isinstance(evs[0], dict):
                 page.close()
                 browser.close()
                 return resp_data
@@ -176,17 +184,20 @@ class StakeScraper:
         data = self._fetch_via_browser()
         if not data:
             print("  No se pudieron obtener eventos")
-            return 0
+            return []
 
         events = data.get("events", [])
         print(f"  Eventos: {len(events)}")
 
         total = 0
+        batch = []
         processed = set()
         def _norm(s):
-            return unicodedata.normalize("NFD", s.lower()).encode("ascii", "ignore").decode("ascii")
+            return normalize_text(s)
 
         for ev in events:
+            if not isinstance(ev, dict):
+                continue
             teams = ev.get("teams", {})
             if isinstance(teams, dict):
                 home = teams.get("home", "").strip()
@@ -264,7 +275,7 @@ class StakeScraper:
                         label = "SI" if str(name) == "1" else "NO"
                         d = {**base, "mercado": mercado, "tipo_mercado": mercado,
                              "cuota": odd_val, "seleccion": f"{label} - {unidad}".strip() if unidad else label}
-                        enviar_oportunidad(d)
+                        batch.append(d)
                         total += 1
                         continue
 
@@ -305,17 +316,22 @@ class StakeScraper:
                         d = {**base, "mercado": mercado, "tipo_mercado": mercado,
                              "cuota": odds,
                              "seleccion": f"{prefix} {linea_str} {unidad}".strip()}
-                        enviar_oportunidad(d)
+                        batch.append(d)
                         total += 1
 
+        enviar_oportunidades_batch(batch, batch_size=200)
         print(f"Cuotas enviadas: {total}")
-        return total
+        return batch
+
+    def scrape(self):
+        """Interfaz BaseScraper: retorna la lista de odds recopilada."""
+        return self.ejecutar_scraping()
 
     def ejecutar_scraping_optimizado(self):
-        return self.ejecutar_scraping()
+        return self.execute()
 
 
 if __name__ == "__main__":
     s = StakeScraper()
-    total = s.ejecutar_scraping()
-    print(f"Total: {total}")
+    odds = s.scrape()
+    print(f"Total: {len(odds)}")

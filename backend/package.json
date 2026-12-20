@@ -5,7 +5,8 @@
   "main": "index.js",
   "scripts": {
     "start": "node server_sqlite.js",
-    "dev": "nodemon server_sqlite.js"
+    "dev": "nodemon server_sqlite.js",
+    "test": "jest"
   },
   "keywords": [],
   "author": "",
@@ -13,12 +14,19 @@
   "type": "commonjs",
   "dependencies": {
     "better-sqlite3": "^12.6.2",
+    "bullmq": "^6.0.6",
     "cors": "^2.8.6",
     "dotenv": "^17.3.1",
     "express": "^5.2.1",
+    "express-rate-limit": "^7.4.0",
+    "helmet": "^8.0.0",
+    "ioredis": "^5.4.1",
+    "prom-client": "^15.1.3",
     "socket.io": "^4.8.3"
   },
   "devDependencies": {
-    "nodemon": "^3.1.14"
+    "jest": "^30.4.2",
+    "nodemon": "^3.1.14",
+    "supertest": "^7.2.2"
   }
 }

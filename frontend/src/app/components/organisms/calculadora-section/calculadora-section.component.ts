@@ -15,6 +15,8 @@ import { HouseStatusComponent } from '../../atoms/house-status/house-status.comp
           <h2 class="text-emerald-500 font-black mb-6">Calculadora Manual de Surebet</h2>
           <app-manual-calculator
             [casasDisponibles]="casasDisponibles"
+            [isThreeWay]="calcValues?.isThreeWay || false"
+            [prefill]="calcValues"
             (onCalculate)="onCalcValues.emit($event)">
           </app-manual-calculator>
         </div>
@@ -32,6 +34,11 @@ import { HouseStatusComponent } from '../../atoms/house-status/house-status.comp
               <p [style.color]="houseColors[calcValues.casaB] || '#64748b'" class="text-[9px] uppercase font-bold">{{ calcValues.casaB }} ({{ calcValues.cuotaB }})</p>
               <p class="text-2xl font-black font-mono text-emerald-400">S/ {{ resultado.stakeB | number:'1.2-2' }}</p>
               <p class="text-[9px] text-slate-500">{{ calcValues.seleccionB }}</p>
+            </div>
+            <div *ngIf="calcValues?.isThreeWay && resultado.stakeC != null" class="bg-slate-950/50 rounded-lg p-4 border border-slate-700">
+              <p [style.color]="houseColors[calcValues.casaC] || '#64748b'" class="text-[9px] uppercase font-bold">{{ calcValues.casaC }} ({{ calcValues.cuotaC }})</p>
+              <p class="text-2xl font-black font-mono text-emerald-400">S/ {{ resultado.stakeC | number:'1.2-2' }}</p>
+              <p class="text-[9px] text-slate-500">{{ calcValues.seleccionC }}</p>
             </div>
             <div class="bg-emerald-500/10 border border-emerald-500/20 rounded-lg p-4 text-center">
               <p class="text-[9px] text-emerald-600 uppercase font-bold tracking-widest">Inversion Total</p>
@@ -56,7 +63,6 @@ import { HouseStatusComponent } from '../../atoms/house-status/house-status.comp
         <div *ngIf="!resultado" class="bg-slate-900/40 p-6 rounded-xl border border-slate-700/30 backdrop-blur">
           <p class="text-slate-500 text-sm italic">Ingresa cuotas y monto para calcular...</p>
         </div>
-        <app-house-status></app-house-status>
       </div>
     </div>
   `

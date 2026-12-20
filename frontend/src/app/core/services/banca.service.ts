@@ -64,18 +64,16 @@ export class BancaService {
   }
 
   eliminarCuenta(acct: any) {
-    if (!confirm(`Eliminar cuenta de ${acct.casa} (${acct.usuario || acct.correo})?`)) return;
     this.http.delete(`${environment.apiUrl}/api/accounts/${acct.id}`).subscribe({
       next: () => this.loadAccounts(),
-      error: (err) => alert(err.error?.error || 'Error al eliminar')
+      error: () => {}
     });
   }
 
   eliminarApuesta(ap: any) {
-    if (!confirm(`Eliminar apuesta de ${ap.evento}?`)) return;
     this.http.delete(`${environment.apiUrl}/api/surebet/${ap.id}`).subscribe({
       next: () => { this.cargarDetallePnl(); this.cargarPnl(); },
-      error: (err) => alert(err.error?.error || 'Error al eliminar')
+      error: () => {}
     });
   }
 

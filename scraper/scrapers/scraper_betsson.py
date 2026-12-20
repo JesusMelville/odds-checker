@@ -1,4 +1,4 @@
-import unicodedata, re, requests, time, os, json
+import re, requests, time, os, json
 from datetime import datetime
 
 try:
@@ -6,7 +6,7 @@ try:
 except ImportError:
     sync_playwright = None
 
-from utils.utils import enviar_oportunidad
+from utils.utils import enviar_oportunidad, enviar_oportunidades_batch
 from core.market_mapping import detectar, get_unidad
 from config.proxy import get_proxy
 from config.stealth import create_stealth_context
@@ -44,18 +44,16 @@ SIDE_PATTERNS_OVER = re.compile(r'\b(over|m[áa]s|m[aá]s de|over\s)', re.IGNORE
 SIDE_PATTERNS_UNDER = re.compile(r'\b(under|menos|menos de|under\s)', re.IGNORECASE)
 
 
-def _normalize(s):
-    n = unicodedata.normalize("NFD", s.lower())
-    return n.encode("ascii", "ignore").decode("ascii")
+from core.normalization import normalize_text
 
 
 def _detectar_mercado(raw_name):
     res = detectar(raw_name, casa="Betsson")
     if res:
         return res[0]
-    norm = _normalize(raw_name)
+    norm = normalize_text(raw_name)
     for betsson_key, canonical in BETSSON_MARKET_MAP.items():
-        if _normalize(betsson_key) in norm:
+        if normalize_text(betsson_key) in norm:
             return canonical
     return None
 
@@ -846,7 +844,7 @@ class BetssonScraper:
 
             market_name = None
             for betsson_key, canonical in BETSSON_MARKET_MAP.items():
-                if _normalize(betsson_key) in _normalize(context):
+                if normalize_text(betsson_key) in normalize_text(context):
                     market_name = canonical
                     break
             if not market_name:
@@ -886,7 +884,7 @@ class BetssonScraper:
     def _extract_market_from_context(self, context):
         market_name = None
         for betsson_key, canonical in BETSSON_MARKET_MAP.items():
-            if _normalize(betsson_key) in _normalize(context):
+            if normalize_text(betsson_key) in normalize_text(context):
                 market_name = canonical
                 break
 
@@ -923,7 +921,7 @@ class BetssonScraper:
 
         market_name = None
         for betsson_key, canonical in BETSSON_MARKET_MAP.items():
-            if _normalize(betsson_key) in _normalize(header):
+            if normalize_text(betsson_key) in normalize_text(header):
                 market_name = canonical
                 break
         if not market_name:
@@ -975,6 +973,7 @@ class BetssonScraper:
 
     def _process_event_markets(self, event):
         total = 0
+        batch = []
         evento = event.get("evento", "")
         liga = event.get("liga", "")
         markets = event.get("markets", [])
@@ -1018,30 +1017,26 @@ class BetssonScraper:
                     line = _extract_line(mkt_name)
 
                 if line is None or line <= 0:
-                    if len(selections) >= 2:
-                        idx = selections.index(sel)
-                        if idx == 0:
-                            d = {
-                                **base,
-                                "evento": evento,
-                                "mercado": mercado,
-                                "tipo_mercado": mercado,
-                                "cuota": odds,
-                                "seleccion": sel_name or "Opcion 1",
-                            }
-                            enviar_oportunidad(d)
-                            total += 1
-                        elif idx == 1:
-                            d = {
-                                **base,
-                                "evento": evento,
-                                "mercado": mercado,
-                                "tipo_mercado": mercado,
-                                "cuota": odds,
-                                "seleccion": sel_name or "Opcion 2",
-                            }
-                            enviar_oportunidad(d)
-                            total += 1
+                    for i, sel_item in enumerate(selections):
+                        if not isinstance(sel_item, dict):
+                            continue
+                        sn = sel_item.get("name", "") or sel_item.get("label", "") or sel_item.get("participant", "")
+                        try:
+                            so = float(sel_item.get("odds") or sel_item.get("trueOdds") or sel_item.get("decimalOdds") or 0)
+                        except (ValueError, TypeError):
+                            continue
+                        if not (1.01 <= so <= 50.0):
+                            continue
+                        d = {
+                            **base,
+                            "evento": evento,
+                            "mercado": mercado,
+                            "tipo_mercado": mercado,
+                            "cuota": so,
+                            "seleccion": sn or f"Opcion {i+1}",
+                        }
+                        batch.append(d)
+                        total += 1
                     continue
 
                 if line not in pairs:
@@ -1061,6 +1056,14 @@ class BetssonScraper:
             for line_val in sorted(pairs.keys()):
                 p = pairs[line_val]
                 if "over" not in p or "under" not in p:
+                    if "over" in p:
+                        d = {**base, "evento": evento, "mercado": mercado, "tipo_mercado": mercado,
+                             "cuota": p["over"], "seleccion": f"Mas de {line_val} {unidad}".strip()}
+                        batch.append(d); total += 1
+                    elif "under" in p:
+                        d = {**base, "evento": evento, "mercado": mercado, "tipo_mercado": mercado,
+                             "cuota": p["under"], "seleccion": f"Menos de {line_val} {unidad}".strip()}
+                        batch.append(d); total += 1
                     continue
                 for odds_val, sel_label in [(p["over"], "Mas de"), (p["under"], "Menos de")]:
                     d = {
@@ -1072,9 +1075,10 @@ class BetssonScraper:
                         "seleccion": f"{sel_label} {line_val} {unidad}".strip(),
                     }
                     print(f"  {evento[:38]:38s} {mercado:28s} {d['seleccion'][:22]:22s} {odds_val:.2f}")
-                    enviar_oportunidad(d)
+                    batch.append(d)
                     total += 1
 
+        if batch: enviar_oportunidades_batch(batch)
         return total
 
     def ejecutar_scraping(self):

@@ -1,4 +1,4 @@
-import unicodedata, re, json, time, os
+import re, json, time, os
 from datetime import datetime
 
 try:
@@ -6,7 +6,7 @@ try:
 except ImportError:
     sync_playwright = None
 
-from utils.utils import enviar_oportunidad
+from utils.utils import enviar_oportunidad, enviar_oportunidades_batch
 from core.market_mapping import detectar, get_unidad
 from config.proxy import get_proxy
 from config.stealth import create_stealth_context
@@ -39,15 +39,13 @@ MARKET_KEYWORDS = {
 IX2_KEYWORDS = ["resultado final", "1x2", "tres vias", "tres vías", "partido", "quien ganara"]
 
 
-def _normalize(s):
-    n = unicodedata.normalize("NFD", s.lower())
-    return n.encode("ascii", "ignore").decode("ascii")
+from core.normalization import normalize_text
 
 
 def _detectar_mercado_from_ctx(ctx):
-    ctx_norm = _normalize(ctx)
+    ctx_norm = normalize_text(ctx)
     for keyword, canonical in MARKET_KEYWORDS.items():
-        if _normalize(keyword) in ctx_norm:
+        if normalize_text(keyword) in ctx_norm:
             return canonical
     res = detectar(ctx, casa="Caliente")
     if res:
@@ -152,10 +150,55 @@ def _scrape_match_page(page, url_base):
                 continue
 
             mercado = _detectar_mercado_from_ctx(container)
-            if not mercado or mercado == "1X2":
+
+            if mercado == "1X2" and len(selections) >= 3:
+                odds_list = []
+                for sel in selections:
+                    odds_val = sel.get('decimal', 0)
+                    if odds_val < 1.01 or odds_val > 50:
+                        continue
+                    sel_text = sel.get('text', '').strip()
+                    odds_list.append({"text": sel_text, "odds": odds_val})
+                if len(odds_list) >= 3:
+                    parts = event_name.split(" vs ")
+                    p1 = parts[0].strip() if len(parts) > 0 else ""
+                    p2 = parts[1].strip() if len(parts) > 1 else ""
+                    sel_map = {}
+                    for item in odds_list:
+                        t = item["text"].lower()
+                        if "empate" in t or "draw" in t:
+                            sel_map["EMPATE"] = {"cuota": item["odds"], "seleccion": "Empate"}
+                        elif p1 and normalize_text(p1) in normalize_text(t):
+                            sel_map["LOCAL"] = {"cuota": item["odds"], "seleccion": p1}
+                        elif p2 and normalize_text(p2) in normalize_text(t):
+                            sel_map["VISITANTE"] = {"cuota": item["odds"], "seleccion": p2}
+                    if len(sel_map) < 3:
+                        sorted_odds = sorted(odds_list, key=lambda x: x["odds"], reverse=True)
+                        if "LOCAL" not in sel_map:
+                            sel_map["LOCAL"] = {"cuota": sorted_odds[0]["odds"], "seleccion": p1 or "Local"}
+                        if "EMPATE" not in sel_map:
+                            sel_map["EMPATE"] = {"cuota": sorted_odds[1]["odds"], "seleccion": "Empate"}
+                        if "VISITANTE" not in sel_map:
+                            sel_map["VISITANTE"] = {"cuota": sorted_odds[2]["odds"], "seleccion": p2 or "Visitante"}
+                    for key, info in sel_map.items():
+                        d = {
+                            "deporte": "Futbol", "casa": "Caliente", "liga": "",
+                            "fecha_hora": "", "mercado": "1X2", "tipo_mercado": "1X2",
+                            "cuota": info["cuota"], "seleccion": info["seleccion"],
+                            "evento": event_name,
+                            "participantes": [p1, p2],
+                            "es_pre_live": True, "url_completa": url_base,
+                            "timestamp": datetime.now().isoformat(),
+                        }
+                        batch.append(d)
+                        total += 1
+                        print(f"  {event_name[:40]:40s} {'1X2':30s} {info['seleccion'][:20]:20s} {info['cuota']:.2f}")
                 continue
 
-            if any(kw in _normalize(container) for kw in IX2_KEYWORDS):
+            if not mercado:
+                continue
+
+            if any(kw in normalize_text(container) for kw in IX2_KEYWORDS):
                 continue
 
             # Dedup by event+mercado+first_odds_value to allow different lines (e.g., O/U 1.5, 2.5)
@@ -197,7 +240,6 @@ def _scrape_match_page(page, url_base):
                 total += 1
 
         if batch:
-            from utils.utils import enviar_oportunidades_batch
             enviar_oportunidades_batch(batch)
 
         print(f"  [Match] {total} odds no-1X2")
@@ -319,6 +361,7 @@ class CalienteScraper:
     def _extract_standalone(self, page):
         """Fallback: extract standalone decimal odds (non-football sports)."""
         total = 0
+        batch = []
         try:
             js = """
             () => {
@@ -376,12 +419,13 @@ class CalienteScraper:
                     "tipo_mercado": mercado, "cuota": odds_val,
                     "seleccion": "Opcion",
                 }
-                enviar_oportunidad(d)
+                batch.append(d)
                 total += 1
 
             print(f"  Standalone odds: {total}")
         except Exception as e:
             print(f"  Error standalone: {e}")
+        if batch: enviar_oportunidades_batch(batch)
         return total
 
     def ejecutar_scraping_optimizado(self):

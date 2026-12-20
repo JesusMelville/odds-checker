@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend deps
+        working-directory: backend
+        run: npm ci
+
+      - name: Run Jest tests
+        working-directory: backend
+        run: npm test -- --ci
+
+      - name: Node syntax check
+        working-directory: backend
+        run: node --check server_sqlite.js
+
+  scraper-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install deps
+        working-directory: scraper
+        run: pip install pyyaml pytest
+
+      - name: Run Pytest tests
+        working-directory: scraper
+        run: python -m pytest tests -q
+
+      - name: Compile scrapers
+        working-directory: scraper
+        run: |
+          python -m py_compile scrapers/base_scraper.py scrapers/base_altenar.py scrapers/scraper_bet365.py scrapers/scraper_stake.py scrapers/scraper_betano_v2.py scrapers/scraper_apuesta_total_playwright.py
+
+      - name: Validate config.yaml
+        working-directory: scraper
+        run: python -c "from config_loader import Config; c=Config(); c.load(); assert c.get('backend.port')==3000; print('config.yaml OK')"
+
+  docker-compose-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate docker-compose
+        run: docker compose config --quiet
