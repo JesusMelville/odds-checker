@@ -101,6 +101,7 @@ class SurebetDetector {
       if (!nEvento) continue;
       const mercadoRaw = odd.mercado || odd.tipo_mercado || '1X2';
       if (!esMercadoValido(mercadoRaw)) continue;
+      const cMercado = canonicalMercado(mercadoRaw) || cleanMercado(mercadoRaw);
 
       const isPreLive = odd.es_pre_live !== false && odd.es_pre_live !== 0 && odd.es_pre_live !== '0';
       if (!isPreLive) {
