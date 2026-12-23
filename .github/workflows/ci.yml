@@ -52,7 +52,7 @@ jobs:
       - name: Compile scrapers
         working-directory: scraper
         run: |
-          python -m py_compile scrapers/base_scraper.py scrapers/base_altenar.py scrapers/scraper_bet365.py scrapers/scraper_stake.py scrapers/scraper_betano_v2.py scrapers/scraper_apuesta_total_playwright.py
+          python -m py_compile scrapers/base_scraper.py scrapers/base_altenar.py scrapers/scraper_stake.py scrapers/scraper_betano_v2.py scrapers/scraper_apuesta_total_playwright.py
 
       - name: Validate config.yaml
         working-directory: scraper

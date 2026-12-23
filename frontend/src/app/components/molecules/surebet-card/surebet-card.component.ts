@@ -492,7 +492,6 @@ export class SurebetCardComponent implements OnInit, OnDestroy {
     if (c.includes('betsson')) return 'https://www.betsson.pe';
     if (c.includes('meridian')) return 'https://meridianbet.pe/es/apuestas/futbol';
     if (c.includes('caliente')) return 'https://sports.caliente.pe/';
-    if (c.includes('bet365')) return 'https://www.bet365.com/';
     return '#';
   }
 

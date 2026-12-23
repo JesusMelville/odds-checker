@@ -55,7 +55,7 @@ Sistema de detección de **surebets** (arbitraje deportivo) para casas de apuest
 
 ## Casas de apuestas
 
-La lista de casas y su estado se controla en `scraper/config/casas_activas.json` (`true` = activa). Casas configuradas: Apuesta Total, Betano, Stake, OlimpoBet, DoradoBet, RushBet (Kambi), Atlantic, Inkabet, Betsson, Bet365, Meridianbet, Caliente, Coolbet y Tinbet.
+La lista de casas y su estado se controla en `scraper/config/casas_activas.json` (`true` = activa). Casas configuradas: Apuesta Total, Betano, Stake, OlimpoBet, DoradoBet, RushBet (Kambi), Atlantic, Inkabet, Betsson, Meridianbet, Caliente, Coolbet y Tinbet.
 
 Cada casa tiene su scraper en `scraper/scrapers/`. Las casas basadas en Altenar comparten `base_altenar.py` y el resto hereda utilidades de `base_scraper.py`.
 

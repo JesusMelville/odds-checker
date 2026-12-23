@@ -18,7 +18,6 @@ export const HOUSES: HouseConfig[] = [
   { id: 'meridianbet', name: 'Meridianbet', color: '#14b8a6', active: true },
   { id: 'caliente', name: 'Caliente', color: '#f43f5e', active: true },
   { id: 'tinbet', name: 'Tinbet', color: '#22d3ee', active: true },
-  { id: 'bet365', name: 'Bet365', color: '#0ea5e9', active: true },
   { id: 'coolbet', name: 'Coolbet', color: '#a855f7', active: true },
 ];
 

@@ -52,9 +52,6 @@ URLS = {
     "Betsson": {
         "Futbol": "https://www.betsson.pe/es/apuestas-deportivas/futbol"
     },
-    "Bet365": {
-        "Futbol": "https://www.bet365.pe/"
-    },
     "Meridianbet": {
         "Futbol": "https://meridianbet.pe/es/apuestas/futbol"
     },
