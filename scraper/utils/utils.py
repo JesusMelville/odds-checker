@@ -4,6 +4,16 @@ import sys
 import os
 import time
 
+
+def dom_fallback_habilitado() -> bool:
+    """Los fallbacks que adivinan cuotas leyendo el DOM estan APAGADOS por defecto.
+
+    Etiquetan cuotas sin saber el mercado ni la seleccion ("Opcion 1", "Mas de X" inventado)
+    y pueden crear surebets falsos: es mejor 0 datos que datos inventados.
+    Para depurar: ALLOW_DOM_FALLBACK=1
+    """
+    return os.environ.get("ALLOW_DOM_FALLBACK", "0").strip().lower() in ("1", "true", "yes")
+
 root_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if root_path not in sys.path:
     sys.path.append(root_path)

@@ -1,6 +1,6 @@
 """Stake scraper — fetches odds via browser (API interception + DOM fallback)."""
 from playwright.sync_api import sync_playwright
-from utils.utils import enviar_oportunidad, enviar_oportunidades_batch
+from utils.utils import enviar_oportunidad, enviar_oportunidades_batch, dom_fallback_habilitado
 from config.config import URLS
 from core.market_mapping import detectar_key, get_unidad
 from core.normalization import normalize_text
@@ -168,6 +168,11 @@ class StakeScraper(BaseScraper):
                 return resp_data
 
         # Last resort: DOM text extraction
+        if not dom_fallback_habilitado():
+            print("  Sin datos por API; fallback DOM desactivado (ALLOW_DOM_FALLBACK=1 para activarlo)")
+            page.close()
+            browser.close()
+            return None
         print("  API interception failed, trying DOM text extraction...")
         dom_data = self._fallback_dom_extract(page)
         page.close()

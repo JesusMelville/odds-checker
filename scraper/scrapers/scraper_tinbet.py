@@ -6,7 +6,7 @@ try:
 except ImportError:
     sync_playwright = None
 
-from utils.utils import enviar_oportunidad
+from utils.utils import enviar_oportunidad, dom_fallback_habilitado
 from core.market_mapping import detectar, get_unidad
 from config.proxy import get_proxy
 from config.stealth import create_stealth_context
@@ -204,9 +204,11 @@ class TinbetScraper:
             elif "events" in url:
                 total += self._process_featured_events(data)
 
-        if total == 0:
+        if total == 0 and dom_fallback_habilitado():
             print("  Sin datos via API, intentando DOM...")
             total = self._extract_from_dom(page)
+        elif total == 0:
+            print("  Sin datos por API; fallback DOM desactivado (ALLOW_DOM_FALLBACK=1 para activarlo)")
 
         try:
             page.close()
